@@ -62,15 +62,15 @@ pub fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64,
     }
     for i in 0..6 {
         let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 58.0, y: p.y + 418.0, w: 50.0, h: 26.0 }
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 48.0, y: p.y + 418.0, w: 42.0, h: 26.0 }
         if rect_hit(r, mx, my) {
             cfg.crosshair_color_idx = idx
             m.dirty = true
             return
         }
     }
-    let sz_m = UiRect { x: p.x + 390.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
-    let sz_p = UiRect { x: p.x + 440.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    let sz_m = UiRect { x: p.x + 322.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
+    let sz_p = UiRect { x: p.x + 364.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
     if rect_hit(sz_m, mx, my) {
         cfg.crosshair_size = cfg.crosshair_size - 1.0
         cfg = config_clamp(cfg)
@@ -83,8 +83,8 @@ pub fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64,
         m.dirty = true
         return
     }
-    let gp_m = UiRect { x: p.x + 498.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
-    let gp_p = UiRect { x: p.x + 548.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    let gp_m = UiRect { x: p.x + 412.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
+    let gp_p = UiRect { x: p.x + 454.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
     if rect_hit(gp_m, mx, my) {
         cfg.crosshair_gap = cfg.crosshair_gap - 1.0
         cfg = config_clamp(cfg)
@@ -97,7 +97,21 @@ pub fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64,
         m.dirty = true
         return
     }
-    let ol_r = UiRect { x: p.x + 606.0, y: p.y + 418.0, w: 130.0, h: 26.0 }
+    let th_m = UiRect { x: p.x + 502.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
+    let th_p = UiRect { x: p.x + 544.0, y: p.y + 418.0, w: 38.0, h: 26.0 }
+    if rect_hit(th_m, mx, my) {
+        cfg.crosshair_thickness = cfg.crosshair_thickness - 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    if rect_hit(th_p, mx, my) {
+        cfg.crosshair_thickness = cfg.crosshair_thickness + 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    let ol_r = UiRect { x: p.x + 596.0, y: p.y + 418.0, w: 140.0, h: 26.0 }
     if rect_hit(ol_r, mx, my) {
         cfg.crosshair_outline = if cfg.crosshair_outline == 0 { 1 } else { 0 }
         m.dirty = true

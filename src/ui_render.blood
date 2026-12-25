@@ -343,7 +343,7 @@ fn draw_tab1(cfg: AppConfig, acc: Rgb, p: UiRect) needs { AdHost } {
         host_draw_str((rx + (90.0 - tw) * 0.5).to_f32(), (p.y + 321.0).to_f32(), 1.0, if active { 1.0 } else { 0.88 }, if active { 1.0 } else { 0.92 }, 1.0, 1.0, nm)
     }
 
-    draw_label(p.x + 24.0, p.y + 350.0, "CROSSHAIR STYLE & TUNING  (${crosshair_color_name(cfg.crosshair_color_idx)})", 0.60, 0.72, 0.85)
+    draw_label(p.x + 24.0, p.y + 350.0, "CROSSHAIR (${crosshair_color_name(cfg.crosshair_color_idx)})  SZ:${format_fixed(cfg.crosshair_size, 0)}  GAP:${format_fixed(cfg.crosshair_gap, 0)}  THK:${format_fixed(cfg.crosshair_thickness, 0)}", 0.60, 0.72, 0.85)
     for i in 0..4 {
         let idx = i.to_i32()
         draw_button(p.x + 24.0 + idx.to_f64() * 144.0, p.y + 368.0, 136.0, 28.0, crosshair_style_name(idx), cfg.crosshair_style == idx, false, false, acc)
@@ -390,20 +390,22 @@ fn draw_tab1(cfg: AppConfig, acc: Rgb, p: UiRect) needs { AdHost } {
 
     for i in 0..6 {
         let idx = i.to_i32()
-        let rx = p.x + 24.0 + idx.to_f64() * 58.0
+        let rx = p.x + 24.0 + idx.to_f64() * 48.0
         let c = crosshair_color_rgb(idx)
-        AdHost.draw_rect(rx.to_f32(), (p.y + 418.0).to_f32(), 50.0, 26.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), 1.0)
+        AdHost.draw_rect(rx.to_f32(), (p.y + 418.0).to_f32(), 42.0, 26.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), 1.0)
         let active = idx == cfg.crosshair_color_idx
         let bdr: f32 = if active { 2.5 } else { 1.0 }
         let bval: f32 = if active { 1.0 } else { 0.30 }
-        AdHost.draw_rect_border(rx.to_f32(), (p.y + 418.0).to_f32(), 50.0, 26.0, bdr, bval, bval, bval, 1.0)
+        AdHost.draw_rect_border(rx.to_f32(), (p.y + 418.0).to_f32(), 42.0, 26.0, bdr, bval, bval, bval, 1.0)
     }
-    draw_button(p.x + 390.0, p.y + 418.0, 46.0, 26.0, "S-", false, false, false, acc)
-    draw_button(p.x + 440.0, p.y + 418.0, 46.0, 26.0, "S+", false, false, false, acc)
-    draw_button(p.x + 498.0, p.y + 418.0, 46.0, 26.0, "G-", false, false, false, acc)
-    draw_button(p.x + 548.0, p.y + 418.0, 46.0, 26.0, "G+", false, false, false, acc)
+    draw_button(p.x + 322.0, p.y + 418.0, 38.0, 26.0, "S-", false, false, false, acc)
+    draw_button(p.x + 364.0, p.y + 418.0, 38.0, 26.0, "S+", false, false, false, acc)
+    draw_button(p.x + 412.0, p.y + 418.0, 38.0, 26.0, "G-", false, false, false, acc)
+    draw_button(p.x + 454.0, p.y + 418.0, 38.0, 26.0, "G+", false, false, false, acc)
+    draw_button(p.x + 502.0, p.y + 418.0, 38.0, 26.0, "T-", false, false, false, acc)
+    draw_button(p.x + 544.0, p.y + 418.0, 38.0, 26.0, "T+", false, false, false, acc)
     let ol_lbl = if cfg.crosshair_outline != 0 { "OUTLINE: ON" } else { "OUTLINE: OFF" }
-    draw_button(p.x + 606.0, p.y + 418.0, 130.0, 26.0, ol_lbl, cfg.crosshair_outline != 0, false, false, acc)
+    draw_button(p.x + 596.0, p.y + 418.0, 140.0, 26.0, ol_lbl, cfg.crosshair_outline != 0, false, false, acc)
 }
 
 fn draw_tab2(m: MenuState, cfg: AppConfig, acc: Rgb, perf: AdPerfStats, p: UiRect) needs { AdHost } {

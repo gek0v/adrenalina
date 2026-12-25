@@ -179,6 +179,12 @@ test "tab3 difficulty buttons and tab1 ui accent work" {
     m.tab = 1
     let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 150.0 + 2.0 * 98.0 + 20.0, my: p.y + 322.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.ui_accent_idx == 2
+
+    // Crosshair thickness T+ / T- buttons
+    let _t1 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 556.0, my: p.y + 430.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert std.f64.abs(cfg.crosshair_thickness - 3.0) < 0.01
+    let _t2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 514.0, my: p.y + 430.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert std.f64.abs(cfg.crosshair_thickness - 2.0) < 0.01
 }
 
 test "tab3 scenario card switches scenario" {
