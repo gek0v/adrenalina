@@ -1,0 +1,206 @@
+namespace adrenalina
+
+fn sf_approx(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn sf_run_block(mut st: SensFinderState, score: f64, sparc: f64) -> bool {
+    let done = false
+    let s: i32 = 0
+    while s < SF_STAGE_COUNT {
+        done = sf_record_stage_done(mut st, score, sparc, true)
+        s += 1
+    }
+    done
+}
+
+test "sf_stage_spec defines warmup weight 0.20 and 5 scored pillars at 1.00" {
+    let s0 = sf_stage_spec(0)
+    assert s0.map_id == "1w6te"
+    assert s0.is_warmup
+    assert sf_approx(s0.weight, 0.20, 0.0001)
+    assert s0.duration_s == 20
+    assert s0.label == "WARMUP (1w6te)"
+
+    let s1 = sf_stage_spec(1)
+    assert s1.map_id == "1w6ts"
+    assert !s1.is_warmup
+    assert sf_approx(s1.weight, 1.00, 0.0001)
+    assert s1.duration_s == 30
+
+    let s2 = sf_stage_spec(2)
+    assert s2.map_id == "pasu"
+    assert sf_approx(s2.weight, 1.00, 0.0001)
+
+    let s3 = sf_stage_spec(3)
+    assert s3.map_id == "smoothbot"
+    assert sf_approx(s3.weight, 1.00, 0.0001)
+
+    let s4 = sf_stage_spec(4)
+    assert s4.map_id == "close_fast_strafes"
+    assert sf_approx(s4.weight, 1.00, 0.0001)
+
+    let s5 = sf_stage_spec(5)
+    assert s5.map_id == "patts"
+    assert sf_approx(s5.weight, 1.00, 0.0001)
+}
+
+test "sf_new and sf_start_session seed 3 log-space bands clamped to pad max" {
+    let st = sf_new(40.0, 45.0)
+    assert st.phase == SF_PHASE_OFF
+    assert st.blocks_per_band == 1
+    assert st.total_blocks == 3
+    assert sf_approx(sf_max_cm360(st), 81.0, 0.01)
+
+    // Pad 20 cm -> max_cm = 36.0; base 34.0 * 1.14 = 38.76 clamps to 36.0
+    sf_start_session(mut st, 34.0, 20.0, 9)
+    assert st.phase == SF_PHASE_RUNNING
+    assert st.blocks_per_band == 5
+    assert st.total_blocks == 15
+    assert st.bands.len() == 3
+    assert sf_approx(st.bands[0].cm360, 34.0, 0.01)
+    assert sf_approx(st.bands[1].cm360, 36.0, 0.01)
+    assert sf_approx(st.bands[2].cm360, 34.0 / 1.14, 0.01)
+    assert st.cur_band_idx == 0
+    assert sf_approx(st.cur_cm360, 34.0, 0.01)
+
+    // Low base clamps floor at 16.0
+    sf_start_session(mut st, 17.0, 45.0, 0)
+    assert st.blocks_per_band == 1
+    assert st.total_blocks == 3
+    assert sf_approx(st.bands[2].cm360, 16.0, 0.01)
+}
+
+test "sf_score_stage returns bounded finite composite scores across all pillars" {
+    let mr = mr_new(42)
+    mr.elapsed_ns = 30000000000
+    mr.hits = 60
+    mr.misses = 10
+    mr.kills = 50
+    mr.avg_overshoot_deg = 0.25
+    mr.avg_ttk_ms = 320.0
+    mr.active_fire_ns = 10000000000
+    mr.tracked_ns = 8200000000
+    mr.err_sq_sum = 100.0
+    mr.err_samples = 100
+    mr.lag_bias_sum = 40.0
+
+    let rp = rp_new()
+    rp_record_reactive_latency_ms(mut rp, 160.0)
+    rp_record_corrective_ms(mut rp, 180.0)
+    let rk = RoundKinematics { avg_sparc: -2.0, avg_ldlj: -7.5, flick_count: 10 }
+
+    let c_score = sf_score_stage(1, mr, rp, rk)
+    let s_score = sf_score_stage(3, mr, rp, rk)
+    let r_score = sf_score_stage(4, mr, rp, rk)
+    let w_score = sf_score_stage(5, mr, rp, rk)
+
+    assert c_score >= 0.0 && c_score <= 100.0
+    assert s_score >= 0.0 && s_score <= 100.0
+    assert r_score >= 0.0 && r_score <= 100.0
+    assert w_score >= 0.0 && w_score <= 100.0
+    assert s_score > 70.0
+    assert r_score > 70.0
+    assert w_score > 65.0
+}
+
+test "full 1-round progression completes all 3 bands and reaches SF_PHASE_RESULT" {
+    let st = sf_new(35.0, 45.0)
+    sf_start_session(mut st, 35.0, 45.0, 1)
+
+    let b0 = st.cur_band_idx
+    assert !sf_run_block(mut st, 68.0, -2.1)
+    assert st.completed_blocks == 1
+    let b1 = st.cur_band_idx
+    assert b1 != b0
+
+    assert !sf_run_block(mut st, 82.0, -1.7)
+    assert st.completed_blocks == 2
+    let b2 = st.cur_band_idx
+    assert b2 != b1 && b2 != b0
+
+    let finished = sf_run_block(mut st, 72.0, -2.0)
+    assert finished
+    assert st.phase == SF_PHASE_RESULT
+    assert st.completed_blocks == 3
+    assert sf_approx(sf_band_mean_j(st.bands[b1.to_u64()]), 82.0, 0.01)
+    assert sf_approx(sf_band_se_j(st.bands[b1.to_u64()]), 0.0, 0.001)
+
+    let (best_i, conf, verdict) = sf_evaluate(st)
+    assert best_i == b1
+    assert conf > 0.50
+    assert verdict == "LEADING (ADD ROUND)"
+}
+
+test "sf_extend_refinement_round stays in bounds and avoids immediate repeat" {
+    let st = sf_new(35.0, 45.0)
+    sf_start_session(mut st, 35.0, 45.0, 1)
+    assert !sf_run_block(mut st, 60.0, -2.2)
+    assert !sf_run_block(mut st, 85.0, -1.6)
+    assert sf_run_block(mut st, 65.0, -2.0)
+
+    let last_band = st.cur_band_idx
+    sf_extend_refinement_round(mut st)
+    assert st.phase == SF_PHASE_RUNNING
+    assert st.total_blocks == 6
+    assert st.stage_idx == 0
+    assert st.cur_band_idx != last_band
+    assert st.bands.len() >= 4
+
+    let max_cm = sf_max_cm360(st)
+    let i: u64 = 0
+    while i < st.bands.len() {
+        assert st.bands[i].cm360 >= 16.0 && st.bands[i].cm360 <= max_cm
+        i += 1
+    }
+
+    // Complete 2nd round confirming winner
+    let _d1 = sf_run_block(mut st, 88.0, -1.5)
+    let _d2 = sf_run_block(mut st, 62.0, -2.2)
+    let _d3 = sf_run_block(mut st, 64.0, -2.1)
+    assert st.phase == SF_PHASE_RESULT
+    assert st.completed_blocks == 6
+}
+
+test "sf_evaluate confirms clear multi-block winner and sf_cancel resets phase" {
+    let st = sf_new(40.0, 45.0)
+    sf_start_session(mut st, 40.0, 45.0, 2)
+    let scores = [60.0f64, 86.0, 62.0, 61.0, 85.0, 63.0]
+    let k: u64 = 0
+    while k < 6 {
+        let _done = sf_run_block(mut st, scores[k], -1.8)
+        k += 1
+    }
+    assert st.phase == SF_PHASE_RESULT
+    let (best_i, conf, verdict) = sf_evaluate(st)
+    assert best_i == 1
+    assert conf >= 0.80
+    assert verdict == "CONFIRMED"
+    assert sf_band_se_j(st.bands[1]) > 0.0
+
+    sf_cancel(mut st)
+    assert st.phase == SF_PHASE_OFF
+}
+
+test "sf_save_history writes valid CSV under MemFs" {
+    let st = sf_new(38.0, 45.0)
+    sf_start_session(mut st, 38.0, 45.0, 1)
+    assert !sf_run_block(mut st, 70.0, -2.0)
+    assert !sf_run_block(mut st, 78.0, -1.8)
+    assert sf_run_block(mut st, 74.0, -1.9)
+
+    assert SF_HISTORY_PATH == "data/sessions/sens_finder_history.csv"
+    provide { std.sys.MemFs } {
+        let test_path = "sens_finder_history_test.csv"
+        let ok = sf_save_history(st, test_path)
+        assert ok
+        let csv = try {
+            std.sys.Fs.read_text(test_path)?
+        } catch {
+            std.sys.IoError { .. } => "__IO_ERROR__"
+            std.Malformed { .. } => "__MALFORMED__"
+        }
+        assert csv.starts_with("cm360,mean_j,se_j,blocks,click_j,smooth_j,react_j,switch_j\n")
+        assert csv.contains("38.00,70.000,0.000,1,70.000,70.000,70.000,70.000")
+    }
+}

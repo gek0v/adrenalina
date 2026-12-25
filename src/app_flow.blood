@@ -68,3 +68,63 @@ pub fn render_scene_frame(
         }
     }
 }
+
+pub fn handle_sf_finished_stage(
+    mut ex: OverlayExtras,
+    catalog: [MapSpec],
+    mut mr: MapRuntime,
+    mut rk: RoundKinematics,
+    mut flick_path: Vec<AngPos>,
+    mut flick_times: Vec<u64>,
+    mut round_phase: i32,
+    mut countdown_ns: u64,
+    mut prev_countdown_sec: i32,
+    mut saved_round: bool,
+    mut lmb_down: bool,
+    diff: i32,
+    now_ns: u64
+) needs { AdHost, AdAudio, std.sys.Fs } {
+    let sfn = sf_on_stage_finished(mut ex, catalog, mut mr, rk, diff, now_ns)
+    flick_path.clear()
+    flick_times.clear()
+    rk = RoundKinematics { avg_sparc: 0.0, avg_ldlj: 0.0, flick_count: 0 }
+    lmb_down = false
+    if sfn == 1 {
+        round_phase = PHASE_COUNTDOWN
+        countdown_ns = COUNTDOWN_NS
+        prev_countdown_sec = 3
+        saved_round = false
+    } else {
+        round_phase = PHASE_FINISHED
+        saved_round = true
+    }
+}
+
+pub fn poll_sf_result_state(
+    mut ex: OverlayExtras,
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    catalog: [MapSpec],
+    mut mr: MapRuntime,
+    mut round_phase: i32,
+    mut countdown_ns: u64,
+    mut prev_countdown_sec: i32,
+    mut saved_round: bool,
+    mut lmb_down: bool,
+    sw: f64,
+    sh: f64,
+    now_ns: u64
+) needs { AdHost, AdAudio, std.sys.Fs } {
+    let sfr = sf_poll_result_click(mut ex, mut cfg, mut menu, catalog, mut mr, sw, sh, now_ns)
+    if sfr == 1 {
+        round_phase = PHASE_COUNTDOWN
+        countdown_ns = COUNTDOWN_NS
+        prev_countdown_sec = 3
+        saved_round = false
+        lmb_down = false
+    } else if sfr == 2 {
+        round_phase = PHASE_READY
+        saved_round = false
+        menu.open = true
+    }
+}

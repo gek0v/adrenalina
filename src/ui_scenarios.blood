@@ -50,13 +50,18 @@ pub fn draw_tab3_scenarios(m: MenuState, cfg: AppConfig, catalog: [MapSpec], mr:
     let mon = m.scen_micro_only
     AdHost.draw_rect(mcr.x.to_f32(), mcr.y.to_f32(), mcr.w.to_f32(), mcr.h.to_f32(), if mon { 0.34 } else { 0.12 }, if mon { 0.26 } else { 0.14 }, if mon { 0.08 } else { 0.19 }, 0.96)
     AdHost.draw_rect_border(mcr.x.to_f32(), mcr.y.to_f32(), mcr.w.to_f32(), mcr.h.to_f32(), if mon { 1.8 } else { 1.0 }, if mon { 1.0 } else { 0.24 }, if mon { 0.78 } else { 0.29 }, if mon { 0.26 } else { 0.38 }, 0.96)
-    let mlbl = if mon { "MICRO: ON" } else { "MICRO ONLY" }
+    let mlbl = if mon { "MICRO:ON" } else { "MICRO" }
     host_draw_str((mcr.x + (mcr.w - mlbl.len().to_f64() * 8.0) * 0.5).to_f32(), (mcr.y + 9.0).to_f32(), 1.0, if mon { 1.0 } else { 0.78 }, if mon { 0.90 } else { 0.86 }, if mon { 0.45 } else { 0.94 }, 1.0, mlbl)
+
+    let sfb = menu_scen_sf_btn_rect(p)
+    AdHost.draw_rect(sfb.x.to_f32(), sfb.y.to_f32(), sfb.w.to_f32(), sfb.h.to_f32(), 0.08, 0.24, 0.16, 0.96)
+    AdHost.draw_rect_border(sfb.x.to_f32(), sfb.y.to_f32(), sfb.w.to_f32(), sfb.h.to_f32(), 1.4, 0.28, 0.96, 0.62, 0.96)
+    host_draw_str((sfb.x + 9.0).to_f32(), (sfb.y + 9.0).to_f32(), 1.0, 0.88, 1.0, 0.92, 1.0, "SENS FINDER")
 
     let cb = menu_coach_btn_rect(p)
     AdHost.draw_rect(cb.x.to_f32(), cb.y.to_f32(), cb.w.to_f32(), cb.h.to_f32(), ar_u * 0.28, ag_u * 0.28, ab_u * 0.28, 0.96)
     AdHost.draw_rect_border(cb.x.to_f32(), cb.y.to_f32(), cb.w.to_f32(), cb.h.to_f32(), 1.4, ar_u, ag_u, ab_u, 0.96)
-    host_draw_str((cb.x + 28.0).to_f32(), (cb.y + 9.0).to_f32(), 1.0, 0.98, 0.99, 1.0, 1.0, "COACH PANEL")
+    host_draw_str((cb.x + 32.0).to_f32(), (cb.y + 9.0).to_f32(), 1.0, 0.98, 0.99, 1.0, 1.0, "COACH")
 
     // Pillar filter strip: ALL + 7 v2 pillars
     for pp in 0..8 {

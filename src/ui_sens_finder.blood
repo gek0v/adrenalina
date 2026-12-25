@@ -1,0 +1,273 @@
+namespace adrenalina
+
+// Native SENS FINDER UI (setup, in-game HUD banner, verdict chart/table) & stage runner helpers.
+
+pub const SFACT_NONE: i32 = 0
+pub const SFACT_CLOSE: i32 = 1
+pub const SFACT_PAD_DEC: i32 = 2
+pub const SFACT_PAD_INC: i32 = 3
+pub const SFACT_BLOCKS_1: i32 = 4
+pub const SFACT_BLOCKS_3: i32 = 5
+pub const SFACT_BLOCKS_5: i32 = 6
+pub const SFACT_START: i32 = 7
+pub const SFACT_APPLY: i32 = 8
+pub const SFACT_REFINE: i32 = 9
+
+priv fn sf_btn(x: f64, y: f64, w: f64, h: f64, label: str, active: bool, r: f32, g: f32, b: f32) needs { AdHost } {
+    AdHost.draw_rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), if active { r * 0.34 } else { 0.11 }, if active { g * 0.34 } else { 0.13 }, if active { b * 0.34 } else { 0.18 }, 0.96)
+    AdHost.draw_rect_border(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), if active { 1.8 } else { 1.0 }, if active { r } else { 0.25 }, if active { g } else { 0.32 }, if active { b } else { 0.42 }, 0.96)
+    let tw = label.len().to_f64() * 8.0
+    host_draw_str((x + (w - tw) * 0.5).to_f32(), (y + (h - 8.0) * 0.5).to_f32(), 1.0, 0.96, 0.98, 1.0, 1.0, label)
+}
+
+priv fn sf_sens_str(cfg: AppConfig, cm: f64) -> str {
+    let g = game_from_index(cfg.game_idx)
+    let dpi = if cfg.dpi > 1.0 { cfg.dpi } else { 1600.0 }
+    let s = game_sens_from_cm_per_360(g, dpi, if cm > 1.0 { cm } else { 34.0 })
+    "${format_fixed(s, 3)} ${game_short_name(g)}"
+}
+
+pub fn sf_load_stage_into_mr(sf: SensFinderState, catalog: [MapSpec], mut mr: MapRuntime, diff: i32, now_ns: u64) -> bool {
+    let stg = sf_stage_spec(sf.stage_idx)
+    let found_idx: i32 = -1
+    for i in 0..catalog.len() {
+        if catalog[i].id == stg.map_id {
+            found_idx = i.to_i32()
+            break
+        }
+    }
+    if found_idx < 0 {
+        return false
+    }
+    let src = catalog[found_idx.to_u64()]
+    let copy = MapSpec {
+        id: src.id.clone(), name: src.name.clone(), pillar: src.pillar.clone(), kind: src.kind.clone(),
+        description: src.description.clone(), duration_s: stg.duration_s, target_count: src.target_count,
+        target_radius: src.target_radius, target_collision: src.target_collision,
+        wall_w: src.wall_w, wall_h: src.wall_h, speed_min: src.speed_min, speed_max: src.speed_max,
+        switch_min_s: src.switch_min_s, switch_max_s: src.switch_max_s, dps: src.dps,
+        motion: src.motion.clone(), fire_mode: src.fire_mode.clone(), hp_mode: src.hp_mode.clone(),
+        hfov_deg: src.hfov_deg, ttl_ms: src.ttl_ms, regen_per_s: src.regen_per_s,
+        scoring: src.scoring.clone(), gravity_min: src.gravity_min, gravity_max: src.gravity_max, micro: src.micro,
+    }
+    mr.active = true
+    mr.catalog_idx = found_idx
+    mr_reset(mut mr, copy, diff, now_ns)
+    true
+}
+
+pub fn draw_sf_hud_banner(sf: SensFinderState, cfg: AppConfig, sw: f64) needs { AdHost } {
+    if sf.phase != SF_PHASE_RUNNING {
+        return
+    }
+    let stg = sf_stage_spec(sf.stage_idx)
+    let acc = ui_accent_rgb(cfg.ui_accent_idx)
+    let ar: f32 = if stg.is_warmup { 1.0 } else { acc.r.to_f32() }
+    let ag: f32 = if stg.is_warmup { 0.78 } else { acc.g.to_f32() }
+    let ab: f32 = if stg.is_warmup { 0.24 } else { acc.b.to_f32() }
+    let bw: f64 = 560.0
+    let bx = (sw - bw) * 0.5
+    let by: f64 = 68.0
+    AdHost.draw_rect(bx.to_f32(), by.to_f32(), bw.to_f32(), 22.0, 0.04, 0.06, 0.10, 0.88)
+    AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), bw.to_f32(), 22.0, 1.2, ar, ag, ab, 0.92)
+    let wtag = if stg.is_warmup { "WARMUP 0.2x" } else { "MEASURE 1.0x" }
+    let line = "SENS FINDER  BLK ${sf.completed_blocks + 1}/${sf.total_blocks}  ${format_fixed(sf.cur_cm360, 1)}cm (${sf_sens_str(cfg, sf.cur_cm360)})  ${sf.stage_idx + 1}/6 ${stg.label} [$wtag]"
+    let tw = line.len().to_f64() * 8.0
+    host_draw_str((bx + std.f64.max(8.0, (bw - tw) * 0.5)).to_f32(), (by + 7.0).to_f32(), 1.0, ar, ag, ab, 1.0, line)
+}
+
+pub fn draw_sf_overlay(sf: SensFinderState, cfg: AppConfig, acc: Rgb, sw: f64, sh: f64) needs { AdHost } {
+    if sf.phase != SF_PHASE_SETUP && sf.phase != SF_PHASE_RESULT {
+        return
+    }
+    AdHost.draw_rect(0.0, 0.0, sw.to_f32(), sh.to_f32(), 0.01, 0.02, 0.04, 0.92)
+    let p = overlay_panel_rect(sw, sh)
+    let ar = acc.r.to_f32()
+    let ag = acc.g.to_f32()
+    let ab = acc.b.to_f32()
+    AdHost.draw_rect(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 0.06, 0.08, 0.11, 0.98)
+    AdHost.draw_rect_border(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 2.0, 0.28, 0.94, 0.62, 0.98)
+    sf_btn(p.x + p.w - 110.0, p.y + 18.0, 88.0, 28.0, "CLOSE", false, ar, ag, ab)
+
+    if sf.phase == SF_PHASE_SETUP {
+        let base_cm = config_cm_per_360(cfg)
+        host_draw_str((p.x + 22.0).to_f32(), (p.y + 18.0).to_f32(), 1.75, 0.28, 0.96, 0.62, 1.0, "SENS FINDER  (MULTI-PILLAR AUTO)")
+        host_draw_str((p.x + 22.0).to_f32(), (p.y + 42.0).to_f32(), 1.0, 0.66, 0.78, 0.90, 1.0, "BASE: ${format_fixed(base_cm, 2)} cm/360 (${sf_sens_str(cfg, base_cm)})   |   NO MANUAL SENS CHANGES")
+        AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 58.0).to_f32(), (p.w - 44.0).to_f32(), 1.0, 0.22, 0.30, 0.40, 1.0)
+
+        // Pad width control
+        AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 74.0).to_f32(), (p.w - 44.0).to_f32(), 62.0, 0.04, 0.06, 0.09, 0.96)
+        AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 74.0).to_f32(), (p.w - 44.0).to_f32(), 62.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+        host_draw_str((p.x + 36.0).to_f32(), (p.y + 88.0).to_f32(), 1.25, 0.94, 0.98, 1.0, 1.0, "USABLE PAD WIDTH:  ${format_fixed(sf.pad_usable_cm, 0)} cm   (MAX: ${format_fixed(sf_max_cm360(sf), 1)} cm/360)")
+        sf_btn(p.x + 560.0, p.y + 86.0, 72.0, 28.0, "-2 CM", false, ar, ag, ab)
+        sf_btn(p.x + 642.0, p.y + 86.0, 72.0, 28.0, "+2 CM", false, ar, ag, ab)
+
+        // Blocks per band selector
+        AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 148.0).to_f32(), (p.w - 44.0).to_f32(), 74.0, 0.04, 0.06, 0.09, 0.96)
+        AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 148.0).to_f32(), (p.w - 44.0).to_f32(), 74.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+        host_draw_str((p.x + 36.0).to_f32(), (p.y + 160.0).to_f32(), 1.25, 0.94, 0.98, 1.0, 1.0, "ROUNDS PER SENS BAND  (3 BANDS: BASE / -12% / +12%)")
+        sf_btn(p.x + 36.0, p.y + 184.0, 196.0, 28.0, "SHORT: 1 ROUND (~8m)", sf.blocks_per_band == 1, 0.28, 0.96, 0.62)
+        sf_btn(p.x + 246.0, p.y + 184.0, 196.0, 28.0, "STD: 3 ROUNDS (~24m)", sf.blocks_per_band == 3, 0.28, 0.96, 0.62)
+        sf_btn(p.x + 456.0, p.y + 184.0, 196.0, 28.0, "DEEP: 5 ROUNDS (~40m)", sf.blocks_per_band == 5, 0.28, 0.96, 0.62)
+
+        // 6-stage automatic sequence preview
+        AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 236.0).to_f32(), (p.w - 44.0).to_f32(), 188.0, 0.04, 0.06, 0.09, 0.96)
+        AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 236.0).to_f32(), (p.w - 44.0).to_f32(), 188.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+        host_draw_str((p.x + 36.0).to_f32(), (p.y + 250.0).to_f32(), 1.25, 0.96, 0.98, 1.0, 1.0, "AUTOMATIC 6-STAGE SEQUENCE PER SENSITIVITY")
+        for i in 0..6 {
+            let stg = sf_stage_spec(i.to_i32())
+            let ry = p.y + 278.0 + i.to_f64() * 22.0
+            let tr: f32 = if stg.is_warmup { 1.0 } else { 0.72 }
+            let tg: f32 = if stg.is_warmup { 0.80 } else { 0.88 }
+            let tb: f32 = if stg.is_warmup { 0.30 } else { 0.98 }
+            let wt = if stg.is_warmup { "WEIGHT 0.20x (RECALIBRATE)" } else { "WEIGHT 1.00x (MEASURE)" }
+            host_draw_str((p.x + 36.0).to_f32(), ry.to_f32(), 1.0, tr, tg, tb, 1.0, "${i + 1}. ${stg.label}   (${stg.duration_s}s)   -   $wt")
+        }
+        sf_btn(p.x + 22.0, p.y + 446.0, 260.0, 42.0, "START SENS FINDER >", true, 0.28, 0.96, 0.62)
+        sf_btn(p.x + 298.0, p.y + 446.0, 136.0, 42.0, "CANCEL", false, ar, ag, ab)
+        return
+    }
+
+    // SF_PHASE_RESULT
+    let (best_i, conf, verdict) = sf_evaluate(sf)
+    let best_cm = if best_i >= 0 && best_i.to_u64() < sf.bands.len() { sf.bands[best_i.to_u64()].cm360 } else { sf.base_cm360 }
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 18.0).to_f32(), 1.75, 0.28, 0.96, 0.62, 1.0, "SENS FINDER RESULT")
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 42.0).to_f32(), 1.0, 0.96, 0.86, 0.38, 1.0, "VERDICT: $verdict   |   BEST: ${format_fixed(best_cm, 2)} cm/360 (${sf_sens_str(cfg, best_cm)})   |   CONF: ${format_fixed(conf * 100.0, 0)}%")
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 58.0).to_f32(), (p.w - 44.0).to_f32(), 1.0, 0.22, 0.30, 0.40, 1.0)
+
+    // Table header
+    let tx = p.x + 28.0
+    host_draw_str(tx.to_f32(), (p.y + 74.0).to_f32(), 1.0, 0.58, 0.72, 0.86, 1.0, "CM/360    SENS     SCORE J   SE    BLK   CLK    SMTH   RCT    SW     SPARC")
+    let max_j: f64 = 1.0
+    for bi in 0..sf.bands.len() {
+        let mj = sf_band_mean_j(sf.bands[bi])
+        if mj > max_j { max_j = mj }
+    }
+    let show_n = std.num.min(sf.bands.len(), 7)
+    for bi in 0..show_n {
+        let b = sf.bands[bi]
+        let is_best = bi.to_i32() == best_i
+        let ry = p.y + 94.0 + bi.to_f64() * 44.0
+        AdHost.draw_rect((p.x + 22.0).to_f32(), ry.to_f32(), (p.w - 44.0).to_f32(), 38.0, if is_best { 0.06 } else { 0.04 }, if is_best { 0.16 } else { 0.06 }, if is_best { 0.12 } else { 0.09 }, 0.96)
+        AdHost.draw_rect_border((p.x + 22.0).to_f32(), ry.to_f32(), (p.w - 44.0).to_f32(), 38.0, if is_best { 1.8 } else { 1.0 }, if is_best { 0.28 } else { 0.20 }, if is_best { 0.96 } else { 0.28 }, if is_best { 0.62 } else { 0.38 }, 0.95)
+        let mj = sf_band_mean_j(b)
+        let se = sf_band_se_j(b)
+        let cj = if b.click_n > 0 { format_fixed(b.click_j / b.click_n.to_f64(), 0) } else { "--" }
+        let sj = if b.smooth_n > 0 { format_fixed(b.smooth_j / b.smooth_n.to_f64(), 0) } else { "--" }
+        let rj = if b.react_n > 0 { format_fixed(b.react_j / b.react_n.to_f64(), 0) } else { "--" }
+        let wj = if b.switch_n > 0 { format_fixed(b.switch_j / b.switch_n.to_f64(), 0) } else { "--" }
+        let sp = if b.sparc_n > 0 { format_fixed(b.sparc_sum / b.sparc_n.to_f64(), 1) } else { "--" }
+        let gs = game_sens_from_cm_per_360(game_from_index(cfg.game_idx), if cfg.dpi > 1.0 { cfg.dpi } else { 1600.0 }, b.cm360)
+        let row_txt = "${format_fixed(b.cm360, 1)}cm  ${format_fixed(gs, 3)}    ${format_fixed(mj, 1)}    ${format_fixed(se, 1)}   ${b.block_count}     $cj     $sj     $rj     $wj     $sp"
+        host_draw_str(tx.to_f32(), (ry + 6.0).to_f32(), 1.0, if is_best { 0.38 } else { 0.90 }, if is_best { 1.0 } else { 0.95 }, if is_best { 0.70 } else { 1.0 }, 1.0, row_txt)
+        // Bar indicator underneath numbers
+        let bar_w = std.f64.clamp(mj / max_j, 0.02, 1.0) * (p.w - 64.0)
+        AdHost.draw_rect((p.x + 32.0).to_f32(), (ry + 24.0).to_f32(), bar_w.to_f32(), 8.0, if is_best { 0.28 } else { ar }, if is_best { 0.96 } else { ag }, if is_best { 0.62 } else { ab }, 0.90)
+    }
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 420.0).to_f32(), 1.0, 0.64, 0.78, 0.90, 1.0, "Saved to ${SF_HISTORY_PATH}  |  Repeat on another day to confirm slow retention.")
+    sf_btn(p.x + 22.0, p.y + 446.0, 224.0, 42.0, "APPLY ${format_fixed(best_cm, 1)} cm/360", true, 0.28, 0.96, 0.62)
+    sf_btn(p.x + 262.0, p.y + 446.0, 224.0, 42.0, "+1 REFINEMENT ROUND", false, ar, ag, ab)
+    sf_btn(p.x + 502.0, p.y + 446.0, 128.0, 42.0, "CLOSE", false, ar, ag, ab)
+}
+
+pub fn handle_sf_overlay_click(phase: i32, mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
+    let p = overlay_panel_rect(sw, sh)
+    if rect_hit(UiRect { x: p.x + p.w - 110.0, y: p.y + 18.0, w: 88.0, h: 28.0 }, mx, my) {
+        return SFACT_CLOSE
+    }
+    if phase == SF_PHASE_SETUP {
+        if rect_hit(UiRect { x: p.x + 560.0, y: p.y + 86.0, w: 72.0, h: 28.0 }, mx, my) { return SFACT_PAD_DEC }
+        if rect_hit(UiRect { x: p.x + 642.0, y: p.y + 86.0, w: 72.0, h: 28.0 }, mx, my) { return SFACT_PAD_INC }
+        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 184.0, w: 196.0, h: 28.0 }, mx, my) { return SFACT_BLOCKS_1 }
+        if rect_hit(UiRect { x: p.x + 246.0, y: p.y + 184.0, w: 196.0, h: 28.0 }, mx, my) { return SFACT_BLOCKS_3 }
+        if rect_hit(UiRect { x: p.x + 456.0, y: p.y + 184.0, w: 196.0, h: 28.0 }, mx, my) { return SFACT_BLOCKS_5 }
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 446.0, w: 260.0, h: 42.0 }, mx, my) { return SFACT_START }
+        if rect_hit(UiRect { x: p.x + 298.0, y: p.y + 446.0, w: 136.0, h: 42.0 }, mx, my) { return SFACT_CLOSE }
+    } else if phase == SF_PHASE_RESULT {
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 446.0, w: 224.0, h: 42.0 }, mx, my) { return SFACT_APPLY }
+        if rect_hit(UiRect { x: p.x + 262.0, y: p.y + 446.0, w: 224.0, h: 42.0 }, mx, my) { return SFACT_REFINE }
+        if rect_hit(UiRect { x: p.x + 502.0, y: p.y + 446.0, w: 128.0, h: 42.0 }, mx, my) { return SFACT_CLOSE }
+    }
+    SFACT_NONE
+}
+
+/// Handles clicks on the SENS FINDER setup/result overlays. Returns `1` to launch active stage countdown.
+pub fn sf_handle_app_click(mut ex: OverlayExtras, mut cfg: AppConfig, mut menu: MenuState, catalog: [MapSpec], mut mr: MapRuntime, mx: f64, my: f64, sw: f64, sh: f64, now_ns: u64) -> i32 needs { AdHost, AdAudio, std.sys.Fs } {
+    let act = handle_sf_overlay_click(ex.sf.phase, mx, my, sw, sh)
+    if act == SFACT_CLOSE {
+        sf_cancel(mut ex.sf)
+        AdHost.set_cursor_locked(0)
+        return 2
+    } else if act == SFACT_PAD_DEC {
+        ex.sf.pad_usable_cm = std.f64.max(16.0, ex.sf.pad_usable_cm - 2.0)
+    } else if act == SFACT_PAD_INC {
+        ex.sf.pad_usable_cm = std.f64.min(100.0, ex.sf.pad_usable_cm + 2.0)
+    } else if act == SFACT_BLOCKS_1 {
+        ex.sf.blocks_per_band = 1
+    } else if act == SFACT_BLOCKS_3 {
+        ex.sf.blocks_per_band = 3
+    } else if act == SFACT_BLOCKS_5 {
+        ex.sf.blocks_per_band = 5
+    } else if act == SFACT_START {
+        sf_start_session(mut ex.sf, config_cm_per_360(cfg), ex.sf.pad_usable_cm, ex.sf.blocks_per_band)
+        if sf_load_stage_into_mr(ex.sf, catalog, mut mr, cfg.difficulty, now_ns) {
+            menu.open = false
+            AdHost.set_cursor_locked(1)
+            AdAudio.play_hit()
+            return 1
+        }
+    } else if act == SFACT_REFINE {
+        sf_extend_refinement_round(mut ex.sf)
+        if sf_load_stage_into_mr(ex.sf, catalog, mut mr, cfg.difficulty, now_ns) {
+            menu.open = false
+            AdHost.set_cursor_locked(1)
+            AdAudio.play_hit()
+            return 1
+        }
+    } else if act == SFACT_APPLY {
+        let (best_i, _, _) = sf_evaluate(ex.sf)
+        if best_i >= 0 && best_i.to_u64() < ex.sf.bands.len() {
+            let best_cm = ex.sf.bands[best_i.to_u64()].cm360
+            let dpi = if cfg.dpi > 1.0 { cfg.dpi } else { 1600.0 }
+            cfg.sens = game_sens_from_cm_per_360(game_from_index(cfg.game_idx), dpi, best_cm)
+            cfg = config_clamp(cfg)
+            save_cfg(mut menu, cfg)
+            ex.toast_msg = "Applied ${format_fixed(best_cm, 2)} cm/360"
+            ex.toast_ms = 2400.0
+        }
+        sf_cancel(mut ex.sf)
+        menu.open = true
+        AdHost.set_cursor_locked(0)
+        return 2
+    }
+    0
+}
+
+/// Advances SENS FINDER when a stage finishes. Returns `1` to start next stage, `3` when all blocks done.
+pub fn sf_on_stage_finished(mut ex: OverlayExtras, catalog: [MapSpec], mut mr: MapRuntime, rk: RoundKinematics, diff: i32, now_ns: u64) -> i32 needs { AdHost, AdAudio, std.sys.Fs } {
+    let sc = sf_score_stage(ex.sf.stage_idx, mr, ex.rp, rk)
+    let done = sf_record_stage_done(mut ex.sf, sc, rk.avg_sparc, rk.flick_count > 0)
+    if done {
+        let _saved = sf_save_history(ex.sf, SF_HISTORY_PATH)
+        AdHost.set_cursor_locked(0)
+        AdAudio.play_round_done()
+        return 3
+    }
+    let _ok = sf_load_stage_into_mr(ex.sf, catalog, mut mr, diff, now_ns)
+    AdAudio.play_kill()
+    1
+}
+
+/// Polls mouse click on SENS FINDER result screen when menu is closed.
+pub fn sf_poll_result_click(mut ex: OverlayExtras, mut cfg: AppConfig, mut menu: MenuState, catalog: [MapSpec], mut mr: MapRuntime, sw: f64, sh: f64, now_ns: u64) -> i32 needs { AdHost, AdAudio, std.sys.Fs } {
+    let fx: i32 = 0
+    let fy: i32 = 0
+    let fd: u32 = 0
+    let fp: u32 = 0
+    let fw: i32 = 0
+    let _fok = AdHost.mouse_ui_state(mut fx, mut fy, mut fd, mut fp, mut fw)
+    if (fp & 1) != 0 {
+        return sf_handle_app_click(mut ex, mut cfg, mut menu, catalog, mut mr, fx.to_f64(), fy.to_f64(), sw, sh, now_ns)
+    }
+    0
+}

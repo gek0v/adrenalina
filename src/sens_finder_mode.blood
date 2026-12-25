@@ -1,0 +1,403 @@
+namespace adrenalina
+
+// Pure-Blood state machine, multi-metric scoring, adaptive log-space sensitivity
+// search, and CSV history persistence for the native SENS FINDER mode.
+
+pub const SF_PHASE_OFF: i32 = 0
+pub const SF_PHASE_SETUP: i32 = 1
+pub const SF_PHASE_RUNNING: i32 = 2
+pub const SF_PHASE_RESULT: i32 = 3
+pub const SF_STAGE_COUNT: i32 = 6
+pub const SF_HISTORY_PATH: str = "data/sessions/sens_finder_history.csv"
+
+priv const SF_MIN_CM360: f64 = 16.0
+priv const SF_INITIAL_LOG_STEP: f64 = 1.14
+priv const SF_REFINE_LOG_STEP: f64 = 1.06
+priv const SF_BAND_MERGE_CM: f64 = 0.15
+
+pub struct SfStageSpec {
+    pub map_id: str
+    pub label: str
+    pub is_warmup: bool
+    pub weight: f64
+    pub duration_s: i32
+}
+
+pub struct SfBandStats {
+    pub cm360: f64
+    pub sum_j: f64
+    pub sum_sq_j: f64
+    pub sum_w: f64
+    pub block_count: i32
+    pub click_j: f64
+    pub click_n: i32
+    pub smooth_j: f64
+    pub smooth_n: i32
+    pub react_j: f64
+    pub react_n: i32
+    pub switch_j: f64
+    pub switch_n: i32
+    pub sparc_sum: f64
+    pub sparc_n: i32
+}
+
+pub struct SensFinderState {
+    pub phase: i32
+    pub base_cm360: f64
+    pub pad_usable_cm: f64
+    pub blocks_per_band: i32
+    pub total_blocks: i32
+    pub completed_blocks: i32
+    pub stage_idx: i32
+    pub cur_cm360: f64
+    pub cur_band_idx: i32
+    pub cur_block_j_sum: f64
+    pub cur_block_w_sum: f64
+    pub bands: Vec<SfBandStats>
+    pub day_tag: str
+    pub status_note: str
+}
+
+priv fn sf_clean_f64(x: f64) -> f64 {
+    if std.f64.is_finite(x) { x } else { 0.0 }
+}
+
+priv fn sf_safe_positive(x: f64, fallback: f64) -> f64 {
+    if std.f64.is_finite(x) && x > 0.0 { x } else { fallback }
+}
+
+priv fn sf_clamp_cm(cm: f64, max_cm: f64) -> f64 {
+    let hi = std.f64.max(SF_MIN_CM360, max_cm)
+    std.f64.clamp(sf_safe_positive(cm, SF_MIN_CM360), SF_MIN_CM360, hi)
+}
+
+priv fn sf_new_band(cm360: f64) -> SfBandStats {
+    SfBandStats {
+        cm360: cm360, sum_j: 0.0, sum_sq_j: 0.0, sum_w: 0.0, block_count: 0,
+        click_j: 0.0, click_n: 0, smooth_j: 0.0, smooth_n: 0,
+        react_j: 0.0, react_n: 0, switch_j: 0.0, switch_n: 0,
+        sparc_sum: 0.0, sparc_n: 0,
+    }
+}
+
+priv fn sf_find_or_add_band(mut st: SensFinderState, cm360: f64) -> i32 {
+    let i: u64 = 0
+    while i < st.bands.len() {
+        if std.f64.abs(st.bands[i].cm360 - cm360) <= SF_BAND_MERGE_CM {
+            return i.to_i32()
+        }
+        i += 1
+    }
+    let idx = st.bands.len().to_i32()
+    st.bands.push(sf_new_band(cm360))
+    idx
+}
+
+priv fn sf_pick_next_band(st: SensFinderState, avoid_idx: i32) -> i32 {
+    let n = st.bands.len()
+    if n <= 1 { return 0 }
+    let best_idx: i32 = -1
+    let best_cnt: i32 = 2147483647
+    let i: u64 = 0
+    while i < n {
+        let ii = i.to_i32()
+        if ii != avoid_idx && st.bands[i].block_count < best_cnt {
+            best_cnt = st.bands[i].block_count
+            best_idx = ii
+        }
+        i += 1
+    }
+    if best_idx >= 0 { best_idx } else if avoid_idx == 0 { 1 } else { 0 }
+}
+
+priv fn sf_pick_from_trio(st: SensFinderState, a: i32, b: i32, c: i32, avoid_idx: i32) -> i32 {
+    let cands = [a, b, c]
+    let best_idx: i32 = -1
+    let best_cnt: i32 = 2147483647
+    let i: u64 = 0
+    while i < 3 {
+        let ci = cands[i]
+        if ci >= 0 && ci.to_u64() < st.bands.len() && ci != avoid_idx {
+            let cnt = st.bands[ci.to_u64()].block_count
+            if cnt < best_cnt {
+                best_cnt = cnt
+                best_idx = ci
+            }
+        }
+        i += 1
+    }
+    if best_idx >= 0 { best_idx } else { sf_pick_next_band(st, avoid_idx) }
+}
+
+pub fn sf_stage_spec(idx: i32) -> SfStageSpec {
+    match idx {
+        1 => SfStageSpec { map_id: "1w6ts", label: "PRECISE FLICK (1w6ts)", is_warmup: false, weight: 1.00, duration_s: 30 }
+        2 => SfStageSpec { map_id: "pasu", label: "NATURAL CLICK (pasu)", is_warmup: false, weight: 1.00, duration_s: 30 }
+        3 => SfStageSpec { map_id: "smoothbot", label: "SMOOTH (smoothbot)", is_warmup: false, weight: 1.00, duration_s: 30 }
+        4 => SfStageSpec { map_id: "close_fast_strafes", label: "REACTIVE (CFS)", is_warmup: false, weight: 1.00, duration_s: 30 }
+        5 => SfStageSpec { map_id: "patts", label: "SWITCH (patts)", is_warmup: false, weight: 1.00, duration_s: 30 }
+        _ => SfStageSpec { map_id: "1w6te", label: "WARMUP (1w6te)", is_warmup: true, weight: 0.20, duration_s: 20 }
+    }
+}
+
+pub fn sf_new(base_cm360: f64, pad_usable_cm: f64) -> SensFinderState {
+    let safe_base = sf_safe_positive(base_cm360, 40.0)
+    let safe_pad = sf_safe_positive(pad_usable_cm, 45.0)
+    SensFinderState {
+        phase: SF_PHASE_OFF, base_cm360: safe_base, pad_usable_cm: safe_pad,
+        blocks_per_band: 1, total_blocks: 3, completed_blocks: 0, stage_idx: 0,
+        cur_cm360: safe_base, cur_band_idx: 0, cur_block_j_sum: 0.0, cur_block_w_sum: 0.0,
+        bands: [], day_tag: "", status_note: "READY",
+    }
+}
+
+pub fn sf_max_cm360(st: SensFinderState) -> f64 {
+    sens_pad_max_cm360(st.pad_usable_cm)
+}
+
+pub fn sf_start_session(mut st: SensFinderState, base_cm360: f64, pad_usable_cm: f64, blocks_per_band: i32) {
+    let safe_pad = sf_safe_positive(pad_usable_cm, 45.0)
+    let max_cm = sens_pad_max_cm360(safe_pad)
+    let safe_base = sf_clamp_cm(sf_safe_positive(base_cm360, 40.0), max_cm)
+    let bpb = if blocks_per_band < 1 { 1 } else if blocks_per_band > 5 { 5 } else { blocks_per_band }
+
+    st.base_cm360 = safe_base
+    st.pad_usable_cm = safe_pad
+    st.blocks_per_band = bpb
+    st.total_blocks = 3 * bpb
+    st.completed_blocks = 0
+    st.stage_idx = 0
+    st.cur_block_j_sum = 0.0
+    st.cur_block_w_sum = 0.0
+    st.bands.clear()
+    st.bands.push(sf_new_band(safe_base))
+    st.bands.push(sf_new_band(sf_clamp_cm(safe_base * SF_INITIAL_LOG_STEP, max_cm)))
+    st.bands.push(sf_new_band(sf_clamp_cm(safe_base / SF_INITIAL_LOG_STEP, max_cm)))
+    st.cur_band_idx = 0
+    st.cur_cm360 = st.bands[0].cm360
+    st.phase = SF_PHASE_RUNNING
+    st.status_note = "RUNNING BLOCK 1/${st.total_blocks}"
+}
+
+pub fn sf_extend_refinement_round(mut st: SensFinderState) {
+    if st.bands.len() == 0 {
+        sf_start_session(mut st, st.base_cm360, st.pad_usable_cm, 1)
+        return
+    }
+    let (best_idx, _conf, _verdict) = sf_evaluate(st)
+    let win_idx = if best_idx >= 0 && best_idx.to_u64() < st.bands.len() { best_idx } else { 0 }
+    let max_cm = sf_max_cm360(st)
+    let win_cm = sf_clamp_cm(st.bands[win_idx.to_u64()].cm360, max_cm)
+    let prev_band = st.cur_band_idx
+    let idx_slow = sf_find_or_add_band(mut st, sf_clamp_cm(win_cm * SF_REFINE_LOG_STEP, max_cm))
+    let idx_fast = sf_find_or_add_band(mut st, sf_clamp_cm(win_cm / SF_REFINE_LOG_STEP, max_cm))
+    let next_idx = sf_pick_from_trio(st, win_idx, idx_slow, idx_fast, prev_band)
+
+    st.total_blocks = st.completed_blocks + 3
+    st.stage_idx = 0
+    st.cur_block_j_sum = 0.0
+    st.cur_block_w_sum = 0.0
+    st.cur_band_idx = next_idx
+    st.cur_cm360 = st.bands[next_idx.to_u64()].cm360
+    st.phase = SF_PHASE_RUNNING
+    st.status_note = "REFINE BLOCK ${st.completed_blocks + 1}/${st.total_blocks}"
+}
+
+pub fn sf_score_stage(stage_idx: i32, mr: MapRuntime, rp: ResultsPlus, rk: RoundKinematics) -> f64 {
+    let smooth_s: f64 = if rk.flick_count > 0 {
+        std.f64.clamp(100.0 + sf_clean_f64(rk.avg_sparc) * 2.5, 0.0, 100.0)
+    } else {
+        50.0
+    }
+    let over_abs = std.f64.abs(sf_clean_f64(mr.avg_overshoot_deg))
+    let kpm = sf_clean_f64(mr_kpm(mr))
+
+    let raw: f64 = match stage_idx {
+        3 => {
+            let tot = std.f64.clamp(sf_clean_f64(mr_tot_pct(mr)), 0.0, 100.0)
+            let rmse_s = std.f64.clamp(100.0 - std.f64.abs(sf_clean_f64(mr_rmse_deg(mr))) * 12.0, 0.0, 100.0)
+            let lag_s = std.f64.clamp(100.0 - std.f64.abs(sf_clean_f64(mr_lag_deg(mr))) * 15.0, 0.0, 100.0)
+            tot * 0.50 + rmse_s * 0.25 + lag_s * 0.15 + smooth_s * 0.10
+        }
+        4 => {
+            let tot = std.f64.clamp(sf_clean_f64(mr_tot_pct(mr)), 0.0, 100.0)
+            let rmse_s = std.f64.clamp(100.0 - std.f64.abs(sf_clean_f64(mr_rmse_deg(mr))) * 12.0, 0.0, 100.0)
+            let lag_s = std.f64.clamp(100.0 - std.f64.abs(sf_clean_f64(mr_lag_deg(mr))) * 15.0, 0.0, 100.0)
+            let lat_s: f64 = if rp.reactive_lat_count > 0 {
+                std.f64.clamp(100.0 - std.f64.max(0.0, sf_clean_f64(rp_mean_reactive_latency_ms(rp)) - 120.0) * 0.35, 0.0, 100.0)
+            } else {
+                50.0
+            }
+            tot * 0.40 + rmse_s * 0.20 + lag_s * 0.20 + lat_s * 0.20
+        }
+        5 => {
+            let spd_s = std.f64.clamp(kpm / 1.6, 0.0, 100.0)
+            let ttk_s = std.f64.clamp(100.0 - std.f64.max(0.0, sf_clean_f64(mr.avg_ttk_ms) - 220.0) * 0.12, 0.0, 100.0)
+            let ctrl_s = std.f64.clamp(100.0 - over_abs * 25.0, 0.0, 100.0)
+            spd_s * 0.45 + ttk_s * 0.35 + ctrl_s * 0.20
+        }
+        _ => {
+            let acc = std.f64.clamp(sf_clean_f64(mr_accuracy_pct(mr)), 0.0, 100.0)
+            let spd_s = std.f64.clamp(kpm / 2.2, 0.0, 100.0)
+            let ctrl_s = std.f64.clamp(100.0 - over_abs * 28.0, 0.0, 100.0)
+            let pen: f64 = 0.0
+            if rp.corrective_count > 0 {
+                let corr = sf_clean_f64(rp_mean_corrective_ms(rp))
+                if corr > 140.0 { pen += std.f64.min(5.0, (corr - 140.0) * 0.04) }
+            }
+            if rp.timing_offset_count > 0 {
+                let off_abs = std.f64.abs(sf_clean_f64(rp_mean_timing_offset_ms(rp)))
+                if off_abs > 20.0 { pen += std.f64.min(3.0, (off_abs - 20.0) * 0.05) }
+            }
+            acc * 0.45 + spd_s * 0.25 + ctrl_s * 0.15 + smooth_s * 0.15 - pen
+        }
+    }
+    std.f64.clamp(sf_clean_f64(raw), 0.0, 100.0)
+}
+
+pub fn sf_record_stage_done(mut st: SensFinderState, stage_score: f64, sparc: f64, sparc_valid: bool) -> bool {
+    if st.phase != SF_PHASE_RUNNING || st.bands.len() == 0 {
+        return false
+    }
+    let bi: u64 = if st.cur_band_idx >= 0 && st.cur_band_idx.to_u64() < st.bands.len() { st.cur_band_idx.to_u64() } else { 0 }
+    let s_idx = st.stage_idx
+    let spec = sf_stage_spec(s_idx)
+    let score = std.f64.clamp(sf_clean_f64(stage_score), 0.0, 100.0)
+
+    st.cur_block_j_sum += score * spec.weight
+    st.cur_block_w_sum += spec.weight
+    if s_idx == 1 || s_idx == 2 {
+        st.bands[bi].click_j += score
+        st.bands[bi].click_n += 1
+    } else if s_idx == 3 {
+        st.bands[bi].smooth_j += score
+        st.bands[bi].smooth_n += 1
+    } else if s_idx == 4 {
+        st.bands[bi].react_j += score
+        st.bands[bi].react_n += 1
+    } else if s_idx == 5 {
+        st.bands[bi].switch_j += score
+        st.bands[bi].switch_n += 1
+    }
+    if sparc_valid && std.f64.is_finite(sparc) {
+        st.bands[bi].sparc_sum += sparc
+        st.bands[bi].sparc_n += 1
+    }
+
+    st.stage_idx = s_idx + 1
+    if st.stage_idx < SF_STAGE_COUNT {
+        st.status_note = "STAGE ${st.stage_idx + 1}/${SF_STAGE_COUNT} @ ${format_fixed(st.cur_cm360, 1)} cm"
+        return false
+    }
+
+    let block_j: f64 = if st.cur_block_w_sum > 0.0 { st.cur_block_j_sum / st.cur_block_w_sum } else { 0.0 }
+    st.bands[bi].sum_j += block_j
+    st.bands[bi].sum_sq_j += block_j * block_j
+    st.bands[bi].sum_w += st.cur_block_w_sum
+    st.bands[bi].block_count += 1
+    st.cur_block_j_sum = 0.0
+    st.cur_block_w_sum = 0.0
+    st.stage_idx = 0
+    st.completed_blocks += 1
+
+    if st.completed_blocks >= st.total_blocks {
+        st.phase = SF_PHASE_RESULT
+        let (best_i, _conf, verdict) = sf_evaluate(st)
+        let win_cm = if best_i >= 0 && best_i.to_u64() < st.bands.len() { st.bands[best_i.to_u64()].cm360 } else { st.base_cm360 }
+        st.status_note = "${verdict}: ${format_fixed(win_cm, 1)} cm/360"
+        return true
+    }
+
+    let next_i = sf_pick_next_band(st, bi.to_i32())
+    st.cur_band_idx = next_i
+    st.cur_cm360 = st.bands[next_i.to_u64()].cm360
+    st.status_note = "BLOCK ${st.completed_blocks + 1}/${st.total_blocks} @ ${format_fixed(st.cur_cm360, 1)} cm"
+    false
+}
+
+pub fn sf_band_mean_j(b: SfBandStats) -> f64 {
+    if b.block_count <= 0 { 0.0 } else { b.sum_j / b.block_count.to_f64() }
+}
+
+pub fn sf_band_se_j(b: SfBandStats) -> f64 {
+    if b.block_count < 2 { return 0.0 }
+    let n = b.block_count.to_f64()
+    let mean = b.sum_j / n
+    let var_num = b.sum_sq_j - n * mean * mean
+    if var_num <= 0.0 { 0.0 } else { std.f64.sqrt((var_num / (n - 1.0)) / n) }
+}
+
+pub fn sf_evaluate(st: SensFinderState) -> (i32, f64, str) {
+    let best_i: i32 = -1
+    let best_m: f64 = -1.0
+    let run_i: i32 = -1
+    let run_m: f64 = -1.0
+    let tested: i32 = 0
+    let i: u64 = 0
+    while i < st.bands.len() {
+        if st.bands[i].block_count > 0 {
+            let m = sf_band_mean_j(st.bands[i])
+            tested += 1
+            if best_i < 0 || m > best_m {
+                run_i = best_i
+                run_m = best_m
+                best_i = i.to_i32()
+                best_m = m
+            } else if run_i < 0 || m > run_m {
+                run_i = i.to_i32()
+                run_m = m
+            }
+        }
+        i += 1
+    }
+    if tested == 0 || best_i < 0 { return (-1, 0.0, "INCONCLUSIVE") }
+    if tested == 1 || run_i < 0 { return (best_i, 0.50, "LEADING (ADD ROUND)") }
+
+    let delta = best_m - run_m
+    let best_cnt = st.bands[best_i.to_u64()].block_count
+    let run_cnt = st.bands[run_i.to_u64()].block_count
+    let min_cnt = if best_cnt < run_cnt { best_cnt } else { run_cnt }
+    if min_cnt >= 2 {
+        let se_comb = std.f64.max(0.25, std.f64.hypot(sf_band_se_j(st.bands[best_i.to_u64()]), sf_band_se_j(st.bands[run_i.to_u64()])))
+        let conf = std.f64.clamp((delta / se_comb) / 2.2, 0.0, 1.0)
+        if conf >= 0.80 { return (best_i, conf, "CONFIRMED") }
+        if delta >= 1.0 { return (best_i, conf, "LEADING (ADD ROUND)") }
+        return (best_i, conf, "INCONCLUSIVE")
+    }
+    let conf = std.f64.clamp(delta / 8.0, 0.0, 0.72)
+    if delta >= 2.0 { (best_i, conf, "LEADING (ADD ROUND)") } else { (best_i, conf, "INCONCLUSIVE") }
+}
+
+pub fn sf_cancel(mut st: SensFinderState) {
+    st.phase = SF_PHASE_OFF
+    st.status_note = "CANCELLED"
+}
+
+priv fn sf_sub_mean(sum: f64, n: i32) -> f64 {
+    if n <= 0 { 0.0 } else { sum / n.to_f64() }
+}
+
+pub fn sf_save_history(st: SensFinderState, path: str) -> bool needs { std.sys.Fs } {
+    let out = "cm360,mean_j,se_j,blocks,click_j,smooth_j,react_j,switch_j\n"
+    let i: u64 = 0
+    while i < st.bands.len() {
+        let cnt = st.bands[i].block_count
+        if cnt > 0 {
+            let cm = format_fixed(st.bands[i].cm360, 2)
+            let mj = format_fixed(sf_band_mean_j(st.bands[i]), 3)
+            let sej = format_fixed(sf_band_se_j(st.bands[i]), 3)
+            let cj = format_fixed(sf_sub_mean(st.bands[i].click_j, st.bands[i].click_n), 3)
+            let sj = format_fixed(sf_sub_mean(st.bands[i].smooth_j, st.bands[i].smooth_n), 3)
+            let rj = format_fixed(sf_sub_mean(st.bands[i].react_j, st.bands[i].react_n), 3)
+            let wj = format_fixed(sf_sub_mean(st.bands[i].switch_j, st.bands[i].switch_n), 3)
+            out.push("${cm},${mj},${sej},${cnt},${cj},${sj},${rj},${wj}\n")
+        }
+        i += 1
+    }
+    try {
+        std.sys.write_text(path, out)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

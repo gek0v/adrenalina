@@ -72,7 +72,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, mr: MapRuntime, rk: RoundKinematics, hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, mr: MapRuntime, rk: RoundKinematics, hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     let acc_c = ui_accent_rgb(cfg.ui_accent_idx)
     let acr = acc_c.r.to_f32()
     let acg = acc_c.g.to_f32()
@@ -133,6 +133,7 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, mr:
     host_draw_str((sw - 208.0).to_f32(), 37.0, 1.0, 0.72, 0.80, 0.90, 1.0, line2)
 
     if !menu_open {
+        draw_sf_hud_banner(ex.sf, cfg, sw)
         // Bottom hint strip
         let hint = "ESC: MENU   R: RESET   F1: HUD   F2: SAVE   F3: MAP   F11: FULL"
         let hw = hint.len().to_f64() * 8.0 * 1.0 + 28.0
@@ -526,9 +527,10 @@ fn draw_tab2(m: MenuState, cfg: AppConfig, acc: Rgb, perf: AdPerfStats, p: UiRec
 }
 
 pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, catalog: [MapSpec], mr: MapRuntime, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, dyn_scen, mr, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
+    draw_hud(cfg, scen, dyn_scen, mr, rk, hist, perf, saved_id, round_phase, countdown_s, ex, sw, sh, m.open)
     if !m.open {
         draw_active_overlay(m.overlay_mode, cfg, ex, hist_rows, sw, sh)
+        draw_sf_overlay(ex.sf, cfg, ui_accent_rgb(cfg.ui_accent_idx), sw, sh)
         return
     }
     let acc = ui_accent_rgb(cfg.ui_accent_idx)
@@ -591,4 +593,5 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     draw_button(rs.x, rs.y, rs.w, rs.h, "RESTART (R)", false, false, false, acc)
     draw_button(rm.x, rm.y, rm.w, rm.h, "RESUME (ESC)", false, true, false, acc)
     draw_active_overlay(m.overlay_mode, cfg, ex, hist_rows, sw, sh)
+    draw_sf_overlay(ex.sf, cfg, acc, sw, sh)
 }
