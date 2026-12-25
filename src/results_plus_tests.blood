@@ -119,8 +119,8 @@ test "rp_trials_to_csv and rp_export_trials_csv format and persist cleanly" {
     let rp = rp_new()
     rp_record_shot(mut rp, 125.5, 6.0, 0.0, 195.25, 0.42, 0.42, -0.1, 32.5, -2.1, true)
     let csv = rp_trials_to_csv(rp)
-    assert csv.starts_with("t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak,octant_name\n")
-    assert csv.contains("125.50,195.25,6.000,0.420,32.50,0,1,1,1,E")
+    assert csv.starts_with("t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak,octant_name,timing_offset_ms\n")
+    assert csv.contains("125.50,195.25,6.000,0.420,32.50,0,1,1,1,E,0.00")
 
     provide { std.sys.MemFs } {
         let ok = rp_export_trials_csv(rp, "trials_test.csv")
@@ -153,4 +153,63 @@ test "rp_reset clears accumulated state cleanly" {
     assert rp_cell(rp, 1, 1).count == 0
     assert rp.heatmap[12] == 0
     assert rp_approx_eq(rp.active_ms, 0.0, 0.001)
+    assert rp.timing_offset_count == 0
+    assert rp.corrective_count == 0
+    assert rp.reactive_lat_count == 0
+}
+
+test "rp signed click timing offset captures early negative and late positive misses" {
+    let rp = rp_new()
+    // Early miss at t=100ms, enters hitbox at t=135ms -> offset = -35ms
+    rp_record_hover(mut rp, 80.0, false)
+    rp_record_shot(mut rp, 100.0, 4.0, 0.0, 180.0, -0.8, -0.8, 0.0, 20.0, -1.5, false)
+    rp_record_hover(mut rp, 135.0, true)
+    assert rp.timing_early_count == 1
+    assert rp.timing_late_count == 0
+    assert rp_approx_eq(rp.trials[0].timing_offset_ms, -35.0, 0.01)
+
+    // Exits hitbox at t=200ms, late miss at t=245ms -> offset = +45ms
+    rp_record_hover(mut rp, 200.0, false)
+    rp_record_shot(mut rp, 245.0, 4.0, 0.0, 145.0, 0.9, 0.9, 0.0, 25.0, -1.7, false)
+    assert rp.timing_early_count == 1
+    assert rp.timing_late_count == 1
+    assert rp_approx_eq(rp.trials[1].timing_offset_ms, 45.0, 0.01)
+
+    // Mean signed offset = (-35 + 45) / 2 = +5ms
+    assert rp.timing_offset_count == 2
+    assert rp_approx_eq(rp_mean_timing_offset_ms(rp), 5.0, 0.01)
+
+    // Out-of-window miss (>250ms) does not count
+    rp_record_hover(mut rp, 600.0, false)
+    rp_record_shot(mut rp, 610.0, 4.0, 0.0, 365.0, -1.2, -1.2, 0.0, 15.0, -1.9, false)
+    rp_record_hover(mut rp, 950.0, true)
+    assert rp.timing_offset_count == 2
+    assert rp_approx_eq(rp.trials[2].timing_offset_ms, 0.0, 0.01)
+}
+
+test "rp corrective ms and reactive latency reversal detection with respawn guard" {
+    let rp = rp_new()
+    rp_record_corrective_ms(mut rp, 40.0)
+    rp_record_corrective_ms(mut rp, 80.0)
+    rp_record_corrective_ms(mut rp, 0.0)
+    rp_record_corrective_ms(mut rp, 2500.0)
+    assert rp.corrective_count == 2
+    assert rp_approx_eq(rp_mean_corrective_ms(rp), 60.0, 0.01)
+
+    // Target moves +20 deg/s, camera tracks +20 deg/s
+    rp_record_reactive_sample(mut rp, 0.0, 0.0, 0.0, true)
+    rp_record_reactive_sample(mut rp, 50.0, 1.0, 1.0, true)
+    rp_record_reactive_sample(mut rp, 100.0, 2.0, 2.0, true)
+    // Target reverses to -20 deg/s at t=150ms; camera still moving +20 deg/s
+    rp_record_reactive_sample(mut rp, 150.0, 3.0, 1.0, true)
+    rp_record_reactive_sample(mut rp, 250.0, 3.5, -1.0, true)
+    // Camera finally flips negative at t=320ms -> latency = 170ms
+    rp_record_reactive_sample(mut rp, 320.0, 2.5, -2.4, true)
+    assert rp.reactive_lat_count == 1
+    assert rp_approx_eq(rp_mean_reactive_latency_ms(rp), 170.0, 0.01)
+
+    // Huge jump (respawn >250 deg/s) must NOT trigger a reactive flip
+    rp_record_reactive_sample(mut rp, 370.0, 2.0, 20.0, true)
+    rp_record_reactive_sample(mut rp, 420.0, 3.0, 20.5, true)
+    assert rp.reactive_lat_count == 1
 }

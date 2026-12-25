@@ -396,34 +396,70 @@ def compute_tracking_metrics(samples: Sequence[AdTelemSample]) -> dict[str, floa
             # Negative = camera behind target (lag), Positive = camera ahead (lead).
             lag_values.append(ey * ux + ep * uy)
 
-    # Estimate reactive direction-change latency from bit3 flips.
+    # Estimate reactive direction-change latency from bit3 flips,
+    # falling back to horizontal target velocity reversals when bit3 is absent.
     latencies_ms: list[float] = []
-    for i in range(1, len(samples) - 1):
-        if not (samples[i].flags & FLAG_SWITCH_FLIP):
-            continue
-        flip_t = samples[i].t_ns
-        # Estimate new target velocity direction shortly after the flip.
-        j_end = min(len(samples) - 1, i + 1)
-        dt_t = (samples[j_end].t_ns - samples[i].t_ns) * 1e-9
-        if dt_t <= 0.0:
-            continue
-        ntv_y = _wrap_delta_deg(samples[j_end].tgt_yaw - samples[i].tgt_yaw) / dt_t
-        ntv_p = (samples[j_end].tgt_pitch - samples[i].tgt_pitch) / dt_t
-        ntv_norm = math.hypot(ntv_y, ntv_p)
-        if ntv_norm < 1.0:
-            continue
-        for k in range(i + 1, len(samples)):
-            elapsed_ms = (samples[k].t_ns - flip_t) * 1e-6
-            if elapsed_ms > 600.0:
-                break
-            dt_k = (samples[k].t_ns - samples[k - 1].t_ns) * 1e-9
-            if dt_k <= 0.0:
+    has_flip_flags = any(bool(s.flags & FLAG_SWITCH_FLIP) for s in samples)
+    if has_flip_flags:
+        for i in range(1, len(samples) - 1):
+            if not (samples[i].flags & FLAG_SWITCH_FLIP):
                 continue
-            cv_y = _wrap_delta_deg(samples[k].cam_yaw - samples[k - 1].cam_yaw) / dt_k
-            cv_p = (samples[k].cam_pitch - samples[k - 1].cam_pitch) / dt_k
-            if (cv_y * ntv_y + cv_p * ntv_p) > 0.0 and math.hypot(cv_y, cv_p) >= 2.0:
-                latencies_ms.append(elapsed_ms)
-                break
+            flip_t = samples[i].t_ns
+            j_end = min(len(samples) - 1, i + 1)
+            dt_t = (samples[j_end].t_ns - samples[i].t_ns) * 1e-9
+            if dt_t <= 0.0:
+                continue
+            ntv_y = _wrap_delta_deg(samples[j_end].tgt_yaw - samples[i].tgt_yaw) / dt_t
+            ntv_p = (samples[j_end].tgt_pitch - samples[i].tgt_pitch) / dt_t
+            ntv_norm = math.hypot(ntv_y, ntv_p)
+            if ntv_norm < 1.0:
+                continue
+            for k in range(i + 1, len(samples)):
+                elapsed_ms = (samples[k].t_ns - flip_t) * 1e-6
+                if elapsed_ms > 600.0:
+                    break
+                dt_k = (samples[k].t_ns - samples[k - 1].t_ns) * 1e-9
+                if dt_k <= 0.0:
+                    continue
+                cv_y = _wrap_delta_deg(samples[k].cam_yaw - samples[k - 1].cam_yaw) / dt_k
+                cv_p = (samples[k].cam_pitch - samples[k - 1].cam_pitch) / dt_k
+                if (cv_y * ntv_y + cv_p * ntv_p) > 0.0 and math.hypot(cv_y, cv_p) >= 2.0:
+                    latencies_ms.append(elapsed_ms)
+                    break
+    else:
+        prev_t_ns = samples[0].t_ns
+        prev_ty = samples[0].tgt_yaw
+        prev_cy = samples[0].cam_yaw
+        prev_tvx = 0.0
+        flip_t_ns: int | None = None
+        flip_dir = 0.0
+        for s in samples[1:]:
+            dt_ms = (s.t_ns - prev_t_ns) * 1e-6
+            if dt_ms < 8.0:
+                continue
+            dt_s = dt_ms * 1e-3
+            tvx = _wrap_delta_deg(s.tgt_yaw - prev_ty) / dt_s
+            cvx = _wrap_delta_deg(s.cam_yaw - prev_cy) / dt_s
+            if abs(tvx) < 250.0:
+                if abs(prev_tvx) >= 4.0 and abs(tvx) >= 4.0 and (prev_tvx * tvx) < 0.0:
+                    if flip_t_ns is None or (s.t_ns - flip_t_ns) * 1e-6 >= 100.0:
+                        flip_t_ns = s.t_ns
+                        flip_dir = 1.0 if tvx > 0.0 else -1.0
+                if flip_t_ns is not None:
+                    elapsed_ms = (s.t_ns - flip_t_ns) * 1e-6
+                    if elapsed_ms > 600.0:
+                        flip_t_ns = None
+                    elif elapsed_ms > 0.0 and (cvx * flip_dir) >= 2.0:
+                        latencies_ms.append(elapsed_ms)
+                        flip_t_ns = None
+                if abs(tvx) >= 4.0:
+                    prev_tvx = tvx
+            else:
+                flip_t_ns = None
+                prev_tvx = 0.0
+            prev_t_ns = s.t_ns
+            prev_ty = s.tgt_yaw
+            prev_cy = s.cam_yaw
 
     n = len(samples)
     return {

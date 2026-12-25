@@ -429,6 +429,11 @@ pub fn static_fire(mut s: StaticScenario, now_ns: u64) -> ShotFeedback {
     ShotFeedback { hit: false, along_deg: 0.0, cross_deg: 0.0, radial_deg: 0.0, ttk_ms: 0.0 }
 }
 
+pub fn static_is_on_target(s: StaticScenario) -> bool {
+    let (dx, dy, dz) = static_forward_vec(s.cam_yaw_deg, s.cam_pitch_deg)
+    find_ray_hit(s.targets, dx, dy, dz) is .Some(_)
+}
+
 pub fn static_accuracy_pct(s: StaticScenario) -> f64 {
     let total = s.hits + s.misses
     if total <= 0 {

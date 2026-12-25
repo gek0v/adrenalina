@@ -286,17 +286,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                                     let pev = pathing_eval_flick(scen.last_flick_start, scen.last_target_pos, scen.last_nearest_pos, flick_path)
                                     pathing_record(mut ex.pathing, scen.last_flick_start, scen.last_target_pos, scen.last_nearest_pos, pev)
                                 }
-                                if flick_path.len() >= 4 {
-                                    let ph = analyze_flick_phases(flick_path, flick_times, flick_start_ns, raw_ev.t_ns, 15.0, 25.0)
-                                    let raw_spd = angular_speeds_from_path(flick_path, flick_times)
-                                    let uni_spd = uniform_resample_speeds(raw_spd, flick_times, DEFAULT_RESAMPLE_HZ)
-                                    let ldlj = log_dimensionless_jerk(uni_spd, 1.0 / DEFAULT_RESAMPLE_HZ)
-                                    shot_sparc = ph.sparc
-                                    let n_f = (rk.flick_count + 1).to_f64()
-                                    rk.avg_sparc = rk.avg_sparc + (ph.sparc - rk.avg_sparc) / n_f
-                                    rk.avg_ldlj = rk.avg_ldlj + (ldlj - rk.avg_ldlj) / n_f
-                                    rk.flick_count += 1
-                                }
+                                shot_sparc = extras_record_flick_kinematics(mut ex, mut rk, flick_path, flick_times, flick_start_ns, raw_ev.t_ns)
                                 flick_path = []
                                 flick_times = []
                                 flick_start_ns = raw_ev.t_ns
@@ -451,7 +441,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             } else if round_phase == PHASE_PLAYING {
                 ex.round_elapsed_ms += dt_ms_f
                 if cfg.scenario_idx == SCENARIO_STATIC {
-                    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, scen.cam_yaw_deg, scen.cam_pitch_deg, scen.last_target_pos.yaw, scen.last_target_pos.pitch, 0)
+                    extras_record_static_frame(mut ex, scen)
                     static_tick(mut scen, dt_ns)
                     if scen.finished && !saved_round {
                         saved_round = true
@@ -469,10 +459,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 } else {
                     let dyn_fire = if demo.active { demo_lmb } else { lmb_down && focused }
                     let ev = dyn_step(mut dyn_scen, dt_ns, dyn_fire, now_ns)
-                    let tgt_p = dyn_primary_target_ang(dyn_scen)
-                    let err_d = std.f64.sqrt((dyn_scen.cam_yaw_deg - tgt_p.yaw) * (dyn_scen.cam_yaw_deg - tgt_p.yaw) + (dyn_scen.cam_pitch_deg - tgt_p.pitch) * (dyn_scen.cam_pitch_deg - tgt_p.pitch))
-                    rp_record_tracking_tick(mut ex.rp, dyn_scen.was_on_target, err_d, 1.8, dyn_scen.cam_yaw_deg - tgt_p.yaw, dt_ms_f, if dyn_fire && dyn_scen.was_on_target { 340.0 } else { 0.0 })
-                    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if dyn_scen.was_on_target { 4 } else { 0 })
+                    extras_record_tracking_frame(mut ex, dyn_scen, dt_ms_f, dyn_fire)
                     if dyn_fire {
                         if shot_sfx_cd_ns <= dt_ns {
                             shot_sfx_cd_ns = 75000000

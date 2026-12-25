@@ -72,6 +72,9 @@ pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay
     let t0_ns = le_u64(bytes, 64)
     let is_static = scen_idx == SCENARIO_STATIC
     let is_switch = scen_idx == SCENARIO_SWITCH
+    let is_trk = scen_idx == SCENARIO_SMOOTH || scen_idx == SCENARIO_REACTIVE
+    let eff_r_m = 0.55 * (match diff { 0 => 1.35, 2 => 0.72, _ => 1.00 })
+    let static_rad_deg = rad_to_deg(std.f64.atan2(eff_r_m, WALL_DIST))
     let prev_shot_ns = t0_ns
     let prev_cam_yaw = adraw_f32_le(bytes, 80)
     let prev_cam_pitch = adraw_f32_le(bytes, 84)
@@ -82,6 +85,9 @@ pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay
     let prev_spd_pitch = prev_cam_pitch
     let last_spd: f64 = 0.0
     let prev_tick_ns = t0_ns
+    let flick_path: Vec<AngPos> = Vec.with_capacity(256)
+    let flick_times: Vec<u64> = Vec.with_capacity(256)
+    let flick_start_ns = t0_ns
     let ghost_stride: u64 = if count > GHOST_MAX_POINTS { (count + GHOST_MAX_POINTS - 1) / GHOST_MAX_POINTS } else { 1 }
 
     let i: u64 = 0
@@ -119,6 +125,12 @@ pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay
         }
 
         if is_static {
+            let on_tgt_ang = std.f64.hypot(cam_yaw - tgt_yaw, cam_pitch - tgt_pitch) <= static_rad_deg
+            rp_record_hover(mut rp, t_ms, on_tgt_ang)
+            if flick_path.len() < 256 {
+                flick_path.push(AngPos { yaw: cam_yaw, pitch: cam_pitch })
+                flick_times.push(t_ns)
+            }
             if (flags & 2) != 0 {
                 let hit = (flags & 4) != 0
                 let rt_ms = if t_ns >= prev_shot_ns { (t_ns - prev_shot_ns).to_f64() / 1000000.0 } else { 0.0 }
@@ -126,7 +138,18 @@ pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay
                 let dp = tgt_pitch - prev_shot_pitch
                 let along_err = cam_yaw - tgt_yaw
                 let cross_err = cam_pitch - tgt_pitch
-                rp_record_shot(mut rp, t_ms, dy, dp, rt_ms, along_err, along_err, cross_err, last_spd, 0.0, hit)
+                let shot_sparc: f64 = 0.0
+                if hit && flick_path.len() >= 4 {
+                    let ph = analyze_flick_phases(flick_path, flick_times, flick_start_ns, t_ns, 15.0, 25.0)
+                    shot_sparc = ph.sparc
+                    rp_record_corrective_ms(mut rp, ph.corrective_ms)
+                }
+                rp_record_shot(mut rp, t_ms, dy, dp, rt_ms, along_err, along_err, cross_err, last_spd, shot_sparc, hit)
+                if hit {
+                    flick_path.clear()
+                    flick_times.clear()
+                    flick_start_ns = t_ns
+                }
                 prev_shot_ns = t_ns
                 prev_shot_yaw = cam_yaw
                 prev_shot_pitch = cam_pitch
@@ -137,6 +160,7 @@ pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay
             let err_d = std.f64.hypot(cam_yaw - tgt_yaw, cam_pitch - tgt_pitch)
             let dps = if is_switch && on_tgt && (flags & 1) != 0 { 340.0 } else { 0.0 }
             rp_record_tracking_tick(mut rp, on_tgt, err_d, 1.8, cam_yaw - tgt_yaw, dt_ms, dps)
+            rp_record_reactive_sample(mut rp, t_ms, cam_yaw, tgt_yaw, is_trk)
             prev_tick_ns = t_ns
         }
         i += 1

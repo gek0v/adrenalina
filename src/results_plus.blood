@@ -33,6 +33,7 @@ pub struct RpTrial {
     pub band: i32
     pub hit: i32
     pub streak: i32
+    pub timing_offset_ms: f64
 }
 
 /// Per-round diagnostic accumulator for clicking, switching, and tracking scenarios.
@@ -57,6 +58,27 @@ pub struct ResultsPlus {
     pub rt_count: i32
     pub total_damage: f64
     pub active_ms: f64
+    pub timing_offset_sum_ms: f64
+    pub timing_offset_count: i32
+    pub timing_early_count: i32
+    pub timing_late_count: i32
+    pub hover_prev: bool
+    pub hover_last_exit_ms: f64
+    pub hover_has_exit: bool
+    pub pending_early_t_ms: f64
+    pub pending_early_idx: i32
+    pub corrective_sum_ms: f64
+    pub corrective_count: i32
+    pub reactive_lat_sum_ms: f64
+    pub reactive_lat_count: i32
+    pub trk_prev_t_ms: f64
+    pub trk_prev_tgt_yaw: f64
+    pub trk_prev_cam_yaw: f64
+    pub trk_prev_tgt_vx: f64
+    pub trk_flip_ms: f64
+    pub trk_flip_dir: f64
+    pub trk_has_flip: bool
+    pub trk_has_prev: bool
 }
 
 priv fn rp_clean_f64(x: f64) -> f64 {
@@ -115,6 +137,27 @@ pub fn rp_new() -> ResultsPlus {
         rt_count: 0,
         total_damage: 0.0,
         active_ms: 0.0,
+        timing_offset_sum_ms: 0.0,
+        timing_offset_count: 0,
+        timing_early_count: 0,
+        timing_late_count: 0,
+        hover_prev: false,
+        hover_last_exit_ms: 0.0,
+        hover_has_exit: false,
+        pending_early_t_ms: 0.0,
+        pending_early_idx: -1,
+        corrective_sum_ms: 0.0,
+        corrective_count: 0,
+        reactive_lat_sum_ms: 0.0,
+        reactive_lat_count: 0,
+        trk_prev_t_ms: 0.0,
+        trk_prev_tgt_yaw: 0.0,
+        trk_prev_cam_yaw: 0.0,
+        trk_prev_tgt_vx: 0.0,
+        trk_flip_ms: 0.0,
+        trk_flip_dir: 0.0,
+        trk_has_flip: false,
+        trk_has_prev: false,
     }
 }
 
@@ -169,6 +212,27 @@ pub fn rp_reset(mut rp: ResultsPlus, context_key: str) {
     rp.rt_count = 0
     rp.total_damage = 0.0
     rp.active_ms = 0.0
+    rp.timing_offset_sum_ms = 0.0
+    rp.timing_offset_count = 0
+    rp.timing_early_count = 0
+    rp.timing_late_count = 0
+    rp.hover_prev = false
+    rp.hover_last_exit_ms = 0.0
+    rp.hover_has_exit = false
+    rp.pending_early_t_ms = 0.0
+    rp.pending_early_idx = -1
+    rp.corrective_sum_ms = 0.0
+    rp.corrective_count = 0
+    rp.reactive_lat_sum_ms = 0.0
+    rp.reactive_lat_count = 0
+    rp.trk_prev_t_ms = 0.0
+    rp.trk_prev_tgt_yaw = 0.0
+    rp.trk_prev_cam_yaw = 0.0
+    rp.trk_prev_tgt_vx = 0.0
+    rp.trk_flip_ms = 0.0
+    rp.trk_flip_dir = 0.0
+    rp.trk_has_flip = false
+    rp.trk_has_prev = false
 }
 
 /// Builds a canonical context key binding stats to map, sensitivity, DPI, and vertical FOV.
@@ -280,6 +344,25 @@ pub fn rp_record_shot(mut rp: ResultsPlus, t_ms: f64, dyaw: f64, dpitch: f64, rt
         rp.heatmap[hm_idx] = prev + 1
     }
 
+    let timing_off: f64 = 0.0
+    if !hit {
+        let late_dt = t_c - rp.hover_last_exit_ms
+        if rp.hover_has_exit && late_dt > 0.0 && late_dt <= 250.0 {
+            timing_off = late_dt
+            rp.timing_offset_sum_ms += late_dt
+            rp.timing_offset_count += 1
+            rp.timing_late_count += 1
+            rp.hover_has_exit = false
+            rp.pending_early_idx = -1
+        } else if rp.trials.len() < RP_MAX_TRIALS {
+            rp.pending_early_idx = rp.trials.len().to_i32()
+            rp.pending_early_t_ms = t_c
+        }
+    } else {
+        rp.pending_early_idx = -1
+        rp.hover_has_exit = false
+    }
+
     if rp.trials.len() < RP_MAX_TRIALS {
         rp.trials.push(RpTrial {
             t_ms: t_c,
@@ -291,6 +374,7 @@ pub fn rp_record_shot(mut rp: ResultsPlus, t_ms: f64, dyaw: f64, dpitch: f64, rt
             band: band,
             hit: hit_i,
             streak: rp.cur_streak,
+            timing_offset_ms: timing_off,
         })
     }
 }
@@ -348,6 +432,39 @@ pub fn rp_effective_dps(rp: ResultsPlus) -> f64 {
         return 0.0
     }
     rp.total_damage / (rp.active_ms / 1000.0)
+}
+
+/// Records one micro-correction duration (ms) from a segmented ballistic flick.
+pub fn rp_record_corrective_ms(mut rp: ResultsPlus, ms: f64) {
+    let c = rp_clean_f64(ms)
+    if c > 0.0 && c <= 1000.0 {
+        rp.corrective_sum_ms += c
+        rp.corrective_count += 1
+    }
+}
+
+/// Records one reactive direction-change latency sample (ms).
+pub fn rp_record_reactive_latency_ms(mut rp: ResultsPlus, ms: f64) {
+    let c = rp_clean_f64(ms)
+    if c > 0.0 && c <= 600.0 {
+        rp.reactive_lat_sum_ms += c
+        rp.reactive_lat_count += 1
+    }
+}
+
+/// Mean signed click timing offset (ms) for early (`<0`) and late (`>0`) misses.
+pub fn rp_mean_timing_offset_ms(rp: ResultsPlus) -> f64 {
+    if rp.timing_offset_count <= 0 { 0.0 } else { rp.timing_offset_sum_ms / rp.timing_offset_count.to_f64() }
+}
+
+/// Mean micro-adjustment / corrective phase duration (ms).
+pub fn rp_mean_corrective_ms(rp: ResultsPlus) -> f64 {
+    if rp.corrective_count <= 0 { 0.0 } else { rp.corrective_sum_ms / rp.corrective_count.to_f64() }
+}
+
+/// Mean reactive latency after target direction reversals (ms).
+pub fn rp_mean_reactive_latency_ms(rp: ResultsPlus) -> f64 {
+    if rp.reactive_lat_count <= 0 { 0.0 } else { rp.reactive_lat_sum_ms / rp.reactive_lat_count.to_f64() }
 }
 
 /// Estimates the largest recoverable KPM gain (%) and its dominant bottleneck label.
@@ -455,12 +572,12 @@ pub fn rp_cell(rp: ResultsPlus, octant: i32, band: i32) -> RpCell {
 
 /// Formats accumulated shot trials as a CSV string.
 pub fn rp_trials_to_csv(rp: ResultsPlus) -> str {
-    let out = "t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak,octant_name\n"
+    let out = "t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak,octant_name,timing_offset_ms\n"
     let i: u64 = 0
     let n = rp.trials.len()
     while i < n {
         let tr = rp.trials[i]
-        out.push("${format_fixed(tr.t_ms, 2)},${format_fixed(tr.rt_ms, 2)},${format_fixed(tr.dist_deg, 3)},${format_fixed(tr.over_deg, 3)},${format_fixed(tr.click_spd_deg_s, 2)},${tr.octant},${tr.band},${tr.hit},${tr.streak},${rp_octant_name(tr.octant)}\n")
+        out.push("${format_fixed(tr.t_ms, 2)},${format_fixed(tr.rt_ms, 2)},${format_fixed(tr.dist_deg, 3)},${format_fixed(tr.over_deg, 3)},${format_fixed(tr.click_spd_deg_s, 2)},${tr.octant},${tr.band},${tr.hit},${tr.streak},${rp_octant_name(tr.octant)},${format_fixed(tr.timing_offset_ms, 2)}\n")
         i += 1
     }
     out

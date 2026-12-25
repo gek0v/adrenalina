@@ -307,3 +307,127 @@ pub fn round_summary_btn_hit(mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
     }
     OVERLAY_NONE
 }
+
+/// Tracks static hover entry/exit transitions to sign early (`<0 ms`) and late (`>0 ms`) misses.
+pub fn rp_record_hover(mut rp: ResultsPlus, t_ms: f64, on_target: bool) {
+    if rp.hover_prev && !on_target {
+        rp.hover_last_exit_ms = t_ms
+        rp.hover_has_exit = true
+    } else if !rp.hover_prev && on_target && rp.pending_early_idx >= 0 {
+        let delta = t_ms - rp.pending_early_t_ms
+        let idx = rp.pending_early_idx.to_u64()
+        if delta > 0.0 && delta <= 250.0 && idx < rp.trials.len() {
+            let tr = rp.trials[idx]
+            rp.trials[idx] = RpTrial {
+                t_ms: tr.t_ms,
+                rt_ms: tr.rt_ms,
+                dist_deg: tr.dist_deg,
+                over_deg: tr.over_deg,
+                click_spd_deg_s: tr.click_spd_deg_s,
+                octant: tr.octant,
+                band: tr.band,
+                hit: tr.hit,
+                streak: tr.streak,
+                timing_offset_ms: -delta,
+            }
+            rp.timing_offset_sum_ms -= delta
+            rp.timing_offset_count += 1
+            rp.timing_early_count += 1
+        }
+        rp.pending_early_idx = -1
+    }
+    rp.hover_prev = on_target
+}
+
+priv fn wrap_deg_delta(d: f64) -> f64 {
+    let v = d
+    while v > 180.0 { v -= 360.0 }
+    while v < -180.0 { v += 360.0 }
+    v
+}
+
+/// Detects horizontal target direction reversals and measures player reactive latency (`<= 600 ms`).
+pub fn rp_record_reactive_sample(mut rp: ResultsPlus, t_ms: f64, cam_yaw: f64, tgt_yaw: f64, track_mode: bool) {
+    if !track_mode {
+        return
+    }
+    if !rp.trk_has_prev {
+        rp.trk_has_prev = true
+        rp.trk_prev_t_ms = t_ms
+        rp.trk_prev_tgt_yaw = tgt_yaw
+        rp.trk_prev_cam_yaw = cam_yaw
+        rp.trk_prev_tgt_vx = 0.0
+        return
+    }
+    let dt_ms = t_ms - rp.trk_prev_t_ms
+    if dt_ms < 8.0 {
+        return
+    }
+    let dt_s = dt_ms / 1000.0
+    let tgt_vx = wrap_deg_delta(tgt_yaw - rp.trk_prev_tgt_yaw) / dt_s
+    let cam_vx = wrap_deg_delta(cam_yaw - rp.trk_prev_cam_yaw) / dt_s
+    // Ignore huge instantaneous jumps (target respawns/switches).
+    if std.f64.abs(tgt_vx) < 250.0 {
+        let has_prev_v = std.f64.abs(rp.trk_prev_tgt_vx) >= 4.0
+        let has_curr_v = std.f64.abs(tgt_vx) >= 4.0
+        if has_prev_v && has_curr_v && (rp.trk_prev_tgt_vx * tgt_vx < 0.0) {
+            if !rp.trk_has_flip || (t_ms - rp.trk_flip_ms) >= 100.0 {
+                rp.trk_has_flip = true
+                rp.trk_flip_ms = t_ms
+                rp.trk_flip_dir = if tgt_vx > 0.0 { 1.0 } else { -1.0 }
+            }
+        }
+        if rp.trk_has_flip {
+            let elapsed = t_ms - rp.trk_flip_ms
+            if elapsed > 600.0 {
+                rp.trk_has_flip = false
+            } else if elapsed > 0.0 && (cam_vx * rp.trk_flip_dir) >= 2.0 {
+                rp_record_reactive_latency_ms(mut rp, elapsed)
+                rp.trk_has_flip = false
+            }
+        }
+        if has_curr_v {
+            rp.trk_prev_tgt_vx = tgt_vx
+        }
+    } else {
+        rp.trk_has_flip = false
+        rp.trk_prev_tgt_vx = 0.0
+    }
+    rp.trk_prev_t_ms = t_ms
+    rp.trk_prev_tgt_yaw = tgt_yaw
+    rp.trk_prev_cam_yaw = cam_yaw
+}
+
+/// Runs flick-phase kinematics, records `corrective_ms` into `ResultsPlus`, and updates round averages.
+pub fn extras_record_flick_kinematics(mut ex: OverlayExtras, mut rk: RoundKinematics, flick_path: [AngPos], flick_times: [u64], flick_start_ns: u64, end_ns: u64) -> f64 {
+    if flick_path.len() < 4 {
+        return 0.0
+    }
+    let ph = analyze_flick_phases(flick_path, flick_times, flick_start_ns, end_ns, 15.0, 25.0)
+    let raw_spd = angular_speeds_from_path(flick_path, flick_times)
+    let uni_spd = uniform_resample_speeds(raw_spd, flick_times, DEFAULT_RESAMPLE_HZ)
+    let ldlj = log_dimensionless_jerk(uni_spd, 1.0 / DEFAULT_RESAMPLE_HZ)
+    rp_record_corrective_ms(mut ex.rp, ph.corrective_ms)
+    let n_f = (rk.flick_count + 1).to_f64()
+    rk.avg_sparc = rk.avg_sparc + (ph.sparc - rk.avg_sparc) / n_f
+    rk.avg_ldlj = rk.avg_ldlj + (ldlj - rk.avg_ldlj) / n_f
+    rk.flick_count += 1
+    ph.sparc
+}
+
+/// Records hover timing state and ghost frame for static clicking scenarios.
+pub fn extras_record_static_frame(mut ex: OverlayExtras, scen: StaticScenario) {
+    rp_record_hover(mut ex.rp, ex.round_elapsed_ms, static_is_on_target(scen))
+    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, scen.cam_yaw_deg, scen.cam_pitch_deg, scen.last_target_pos.yaw, scen.last_target_pos.pitch, 0)
+}
+
+/// Records tracking adherence, reactive reversal latency, and ghost frame for dynamic scenarios.
+pub fn extras_record_tracking_frame(mut ex: OverlayExtras, dyn_scen: DynamicScenario, dt_ms_f: f64, dyn_fire: bool) {
+    let tgt_p = dyn_primary_target_ang(dyn_scen)
+    let err_d = std.f64.hypot(dyn_scen.cam_yaw_deg - tgt_p.yaw, dyn_scen.cam_pitch_deg - tgt_p.pitch)
+    let dps = if dyn_fire && dyn_scen.was_on_target { 340.0 } else { 0.0 }
+    rp_record_tracking_tick(mut ex.rp, dyn_scen.was_on_target, err_d, 1.8, dyn_scen.cam_yaw_deg - tgt_p.yaw, dt_ms_f, dps)
+    let is_trk = dyn_scen.kind == SCENARIO_REACTIVE || dyn_scen.kind == SCENARIO_SMOOTH
+    rp_record_reactive_sample(mut ex.rp, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, tgt_p.yaw, is_trk)
+    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if dyn_scen.was_on_target { 4 } else { 0 })
+}

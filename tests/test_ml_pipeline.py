@@ -374,6 +374,25 @@ class TestCoachML(unittest.TestCase):
             ):
                 self.assertIn(key, payload)
 
+    def test_tracking_reactive_latency_fallback_without_flip_flag(self) -> None:
+        pts = [
+            (0, 0.0, 0.0),
+            (50, 1.0, 1.0),
+            (100, 2.0, 2.0),
+            (150, 3.0, 1.0),
+            (250, 3.5, -1.0),
+            (320, 2.5, -2.4),
+            # Respawn jump (>250 deg/s) should not add a false flip
+            (370, 2.0, 20.0),
+            (420, 3.0, 20.5),
+        ]
+        samples = [
+            AdTelemSample(t_ns=t * 1_000_000, dx=0, dy=0, cam_yaw=cy, cam_pitch=0.0, tgt_yaw=ty, tgt_pitch=0.0, flags=0)
+            for t, cy, ty in pts
+        ]
+        metrics = compute_tracking_metrics(samples)
+        self.assertEqual(metrics["reactive_latency_ms"], 170.0)
+
 
 if __name__ == "__main__":
     unittest.main()
