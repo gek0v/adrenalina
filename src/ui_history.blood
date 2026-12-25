@@ -149,7 +149,7 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
             }
             let sc_lbl = "${rec.score}"
             let lw = sc_lbl.len().to_f64() * 8.0
-            if lw <= bar_w + 6.0 && bh >= 16.0 {
+            if lw <= bar_w + 6.0 {
                 host_draw_str((bx + (bar_w - lw) * 0.5).to_f32(), (by - 10.0).to_f32(), 1.0, 0.86, 0.94, 1.0, 0.92, sc_lbl)
             }
         }
@@ -163,8 +163,8 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
     AdHost.draw_rect(tx.to_f32(), ty.to_f32(), tw.to_f32(), th.to_f32(), 0.04, 0.05, 0.08, 0.96)
     AdHost.draw_rect_border(tx.to_f32(), ty.to_f32(), tw.to_f32(), th.to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
     host_draw_str((tx + 12.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "DATE/TIME")
-    host_draw_str((tx + 132.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "MAP")
-    host_draw_str((tx + 188.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "SCORE")
+    host_draw_str((tx + 114.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "MAP")
+    host_draw_str((tx + 190.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "SCORE")
     host_draw_str((tx + 252.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "DELTA")
     host_draw_str((tx + 324.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "ACC/TOT")
     host_draw_str((tx + 396.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "TTK/RMSE")
@@ -196,9 +196,9 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
             "${format_fixed(rec.avg_ttk_ms, 0)}ms"
         }
         host_draw_str((tx + 12.0).to_f32(), ry.to_f32(), 1.0, 0.76, 0.84, 0.94, 1.0, dt_txt)
-        host_draw_str((tx + 132.0).to_f32(), ry.to_f32(), 1.0, 0.88, 0.92, 0.98, 1.0, mp)
+        host_draw_str((tx + 114.0).to_f32(), ry.to_f32(), 1.0, 0.88, 0.92, 0.98, 1.0, mp)
         let is_pb = rec.score == st.best_score && rec.score > 0
-        host_draw_str((tx + 188.0).to_f32(), ry.to_f32(), 1.0, if is_pb { 0.32 } else { 0.95 }, if is_pb { 0.96 } else { 0.98 }, if is_pb { 0.64 } else { 1.0 }, 1.0, "${rec.score}")
+        host_draw_str((tx + 190.0).to_f32(), ry.to_f32(), 1.0, if is_pb { 0.32 } else { 0.95 }, if is_pb { 0.96 } else { 0.98 }, if is_pb { 0.64 } else { 1.0 }, 1.0, "${rec.score}")
         host_draw_str((tx + 252.0).to_f32(), ry.to_f32(), 1.0, d_r, d_g, d_b, 1.0, d_txt)
         host_draw_str((tx + 324.0).to_f32(), ry.to_f32(), 1.0, 0.82, 0.90, 0.98, 1.0, "${format_fixed(rec.acc_or_tot, 1)}%")
         host_draw_str((tx + 396.0).to_f32(), ry.to_f32(), 1.0, 0.82, 0.90, 0.98, 1.0, metric2)
