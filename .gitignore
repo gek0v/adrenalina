@@ -1,0 +1,27 @@
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local telemetry & model artifacts
+data/sessions/
+*.parquet
+*.onnx
+
+# Rust / builds (future)
+target/
+dist/
+build/
+node_modules/
