@@ -116,8 +116,15 @@ pub extern service AdTelem {
     ) = "ad_telem_push"
     fn count() -> u32 = "ad_telem_count"
     fn overflows() -> u32 = "ad_telem_overflows"
+    fn set_meta(map_id: [u8], scoring: [u8]) = "ad_telem_set_meta"
     fn flush_session(sum: AdTelemSummary) -> i32 = "ad_telem_flush_session"
     fn last_saved_id() -> i32 = "ad_telem_last_saved_id"
+}
+
+pub fn telem_set_meta_str(map_id: str, scoring: str) needs { AdTelem } {
+    let mb = std.bytes.of_str(map_id)
+    let sb = std.bytes.of_str(scoring)
+    AdTelem.set_meta(mb.view_of(), sb.view_of())
 }
 
 pub extern service AdAudio {

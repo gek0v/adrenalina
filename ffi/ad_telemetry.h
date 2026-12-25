@@ -45,6 +45,7 @@ void ad_telem_push(
 );
 uint32_t ad_telem_count(void);
 uint32_t ad_telem_overflows(void);
+void ad_telem_set_meta(const uint8_t* map_ptr, uint64_t map_len, const uint8_t* score_ptr, uint64_t score_len);
 int32_t ad_telem_flush_session(const AdTelemSummary* sum);
 int32_t ad_telem_last_saved_id(void);
 

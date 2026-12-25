@@ -44,6 +44,8 @@ pub fn flush_finished_round(
         kpm: kpm.to_f32(),
         difficulty: cfg.difficulty,
     }
+    let leg_score = if is_static { "raw" } else { if cfg.scenario_idx == SCENARIO_SWITCH { "kills_ttk" } else { "ticks_pct" } }
+    telem_set_meta_str("legacy_${scenario_slug(cfg.scenario_idx)}", leg_score)
     let flush_rc = AdTelem.flush_session(sum)
     if flush_rc != 0 {
         host_log_str(2, "telemetry flush failed rc=$flush_rc")
@@ -464,6 +466,7 @@ pub fn extras_flush_mr_round(mut cfg: AppConfig, mut menu: MenuState, mr: MapRun
         kpm: mr_kpm(mr).to_f32(),
         difficulty: cfg.difficulty,
     }
+    telem_set_meta_str(mr.spec.id, mr.spec.scoring)
     let _rc = AdTelem.flush_session(sum)
     if config_set_best_for(mut cfg, sum.scenario_idx, mr.score) {
         save_cfg(mut menu, cfg)

@@ -131,6 +131,8 @@ class SessionCsvRow:
     samples: int
     overflows: int
     difficulty: int = 1
+    map_id: str = ""
+    scoring: str = ""
 
 
 @dataclass(frozen=True)
@@ -250,6 +252,8 @@ def _parse_csv_row(raw: dict[str, str]) -> SessionCsvRow:
         samples=int(raw["samples"]),
         overflows=int(raw["overflows"]),
         difficulty=int(raw["difficulty"]) if (raw.get("difficulty") or "").strip() else 1,
+        map_id=(raw.get("map_id") or "").strip(),
+        scoring=(raw.get("scoring") or "").strip(),
     )
 
 

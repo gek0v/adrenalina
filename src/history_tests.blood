@@ -32,6 +32,17 @@ test "history_from_csv parses realistic rows and skips header" {
     assert rows[0].overflows == 0
     assert rows[1].scenario_idx == SCENARIO_SMOOTH
     assert rows[3].score == 18100
+    assert rows[0].map_id == ""
+    assert rows[0].scoring == ""
+}
+
+test "history_from_csv parses optional map_id and scoring columns" {
+    let csv = "timestamp,file,scenario_idx,game_idx,dpi,sens,cm360,vfov,duration_s,score,hits,misses,acc_or_tot,rmse_or_over,avg_ttk_ms,kpm,samples,overflows,difficulty,map_id,scoring\n"
+    csv.push("2026-12-25 20:15:00,run_20261225_201500_00.adraw,0,0,1600.0,0.2100,38.878,70.53,60,18260,186,7,96.37,0.016,321.80,186.00,43594,0,1,1w6ts,sqrt_acc\n")
+    let rows = history_from_csv(csv)
+    assert rows.len() == 1
+    assert rows[0].map_id == "1w6ts"
+    assert rows[0].scoring == "sqrt_acc"
 }
 
 test "history_filter_scenario and stats compute best avg and deltas" {

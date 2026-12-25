@@ -43,6 +43,29 @@ static uint32_t g_count = 0;
 static uint32_t g_overflows = 0;
 static uint32_t g_seq = 0;
 static int32_t g_last_saved_id = 0;
+static char g_meta_map_id[48];
+static char g_meta_scoring[24];
+
+static void copy_csv_token(char* dst, size_t dst_cap, const uint8_t* ptr, uint64_t len) {
+    if (!dst || dst_cap == 0) return;
+    if (!ptr || len == 0) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t max_n = dst_cap - 1u;
+    size_t n = (len < (uint64_t)max_n) ? (size_t)len : max_n;
+    for (size_t i = 0; i < n; i++) {
+        char c = (char)ptr[i];
+        if (c == ',' || c == '\r' || c == '\n' || c == ' ' || c == '\t') c = '_';
+        dst[i] = c;
+    }
+    dst[n] = '\0';
+}
+
+void ad_telem_set_meta(const uint8_t* map_ptr, uint64_t map_len, const uint8_t* score_ptr, uint64_t score_len) {
+    copy_csv_token(g_meta_map_id, sizeof(g_meta_map_id), map_ptr, map_len);
+    copy_csv_token(g_meta_scoring, sizeof(g_meta_scoring), score_ptr, score_len);
+}
 
 static int32_t ensure_dir(const char* path) {
     if (CreateDirectoryA(path, NULL)) {
@@ -215,7 +238,7 @@ int32_t ad_telem_flush_session(const AdTelemSummary* sum) {
     }
     if (need_header) {
         if (fputs("timestamp,file,scenario_idx,game_idx,dpi,sens,cm360,vfov,duration_s,"
-                  "score,hits,misses,acc_or_tot,rmse_or_over,avg_ttk_ms,kpm,samples,overflows,difficulty\n", cf) < 0) {
+                  "score,hits,misses,acc_or_tot,rmse_or_over,avg_ttk_ms,kpm,samples,overflows,difficulty,map_id,scoring\n", cf) < 0) {
             fclose(cf);
             ad_internal_logf(2, "TELEM", "failed to write header to %s", AD_TELEM_CSV_PATH);
             return -6;
@@ -227,15 +250,18 @@ int32_t ad_telem_flush_session(const AdTelemSummary* sum) {
              (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
     int written = fprintf(
         cf,
-        "%s,%s,%d,%d,%.1f,%.4f,%.3f,%.2f,%d,%d,%d,%d,%.2f,%.3f,%.2f,%.2f,%u,%u,%d\n",
+        "%s,%s,%d,%d,%.1f,%.4f,%.3f,%.2f,%d,%d,%d,%d,%.2f,%.3f,%.2f,%.2f,%u,%u,%d,%s,%s\n",
         ts, fname,
         (int)sum->scenario_idx, (int)sum->game_idx,
         (double)sum->dpi, (double)sum->sens, (double)sum->cm_per_360, (double)sum->vfov_deg,
         (int)sum->duration_s, (int)sum->score, (int)sum->hits, (int)sum->misses,
         (double)sum->acc_or_tot_pct, (double)sum->rmse_or_over_deg,
         (double)sum->avg_ttk_ms, (double)sum->kpm,
-        (unsigned)g_count, (unsigned)g_overflows, (int)sum->difficulty
+        (unsigned)g_count, (unsigned)g_overflows, (int)sum->difficulty,
+        g_meta_map_id, g_meta_scoring
     );
+    g_meta_map_id[0] = '\0';
+    g_meta_scoring[0] = '\0';
     if (written < 0 || fclose(cf) != 0) {
         ad_internal_logf(2, "TELEM", "failed to append summary row to %s", AD_TELEM_CSV_PATH);
         return -6;

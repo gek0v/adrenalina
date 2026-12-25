@@ -17,6 +17,8 @@ pub struct SessionRecord {
     pub samples: i32
     pub overflows: i32
     pub difficulty: i32
+    pub map_id: str
+    pub scoring: str
 }
 
 @derive(Copy)
@@ -50,6 +52,8 @@ priv fn hist_clone_record(r: SessionRecord) -> SessionRecord {
         samples: r.samples,
         overflows: r.overflows,
         difficulty: r.difficulty,
+        map_id: r.map_id.clone(),
+        scoring: r.scoring.clone(),
     }
 }
 
@@ -98,6 +102,8 @@ priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
     } else {
         1
     }
+    let map_id: str = if cols.len() >= 20 { cols[19].trim() } else { "" }
+    let scoring: str = if cols.len() >= 21 { cols[20].trim() } else { "" }
     .Some(SessionRecord {
         timestamp: ts,
         file: cols[1].trim(),
@@ -115,6 +121,8 @@ priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
         samples: samples,
         overflows: overflows,
         difficulty: diff,
+        map_id: map_id,
+        scoring: scoring,
     })
 }
 

@@ -18,6 +18,8 @@ priv fn act_make_row(ts: str) -> SessionRecord {
         samples: 1000,
         overflows: 0,
         difficulty: 1,
+        map_id: "",
+        scoring: "",
     }
 }
 
