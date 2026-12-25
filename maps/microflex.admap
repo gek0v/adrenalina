@@ -1,0 +1,27 @@
+# adrenalina map v2
+id=microflex
+name=Microflex
+pillar=TACFPS
+kind=static
+description=Tiny flicks under 900ms TTL.
+duration_s=60
+target_count=1
+target_radius=0.26
+target_collision=0
+wall_w=10.0
+wall_h=5.5
+speed_min=0.0
+speed_max=0.0
+switch_min_s=0.0
+switch_max_s=0.0
+dps=0.0
+motion=static
+fire_mode=one_tap
+hp_mode=one_tap
+hfov_deg=103.0
+ttl_ms=900
+regen_per_s=0.0
+scoring=raw
+gravity_min=0.0
+gravity_max=0.0
+micro=1

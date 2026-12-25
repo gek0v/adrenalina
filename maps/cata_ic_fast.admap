@@ -1,0 +1,25 @@
+# adrenalina map v2
+id=cata_ic_fast
+name=Cata IC Fast
+pillar=REACTIVITY
+kind=tracking
+description=Fast instant strafes. Snap fast.
+duration_s=60
+target_count=1
+target_radius=0.52
+target_collision=0
+wall_w=22.0
+wall_h=10.0
+speed_min=7.5
+speed_max=10.5
+switch_min_s=0.22
+switch_max_s=0.55
+dps=0.0
+motion=strafe_instant
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+regen_per_s=0.0
+scoring=ticks_pct
+gravity_min=0.0
+gravity_max=0.0

@@ -1,0 +1,143 @@
+namespace adrenalina
+
+fn mr_approx(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "mr_static one_tap and mod_reload lifecycle" {
+    let spec = default_map_spec()
+    spec.target_count = 1
+    spec.scoring = "mod_reload"
+    let mr = mr_new(42)
+    mr_reset(mut mr, spec, 1, 1000)
+    mr.running = true
+    let tp = mr_dir_ang(mr.bots[0].x, mr.bots[0].y, mr.bots[0].z)
+    mr.cam_yaw_deg = tp.yaw
+    mr.cam_pitch_deg = tp.pitch
+    let fb_hit = mr_fire_one_tap(mut mr, 250000000)
+    assert fb_hit.hit
+    assert mr.hits == 1
+    assert mr.score == 100
+    // Two misses trigger reload lockout
+    mr.cam_yaw_deg = tp.yaw + 40.0
+    let _m1 = mr_fire_one_tap(mut mr, 350000000)
+    let _m2 = mr_fire_one_tap(mut mr, 450000000)
+    assert mr.reload.reload_ms > 0.0
+    let locked = mr_fire_one_tap(mut mr, 500000000)
+    assert !locked.hit
+    assert mr.misses == 2
+    // Wait for reload finish
+    let _r = mr_step(mut mr, 50000000, false, 550000000)
+    for _ in 0..14 {
+        let _r2 = mr_step(mut mr, 50000000, false, 600000000)
+    }
+    assert mr.reload.reload_ms == 0.0
+}
+
+test "mr_parabolic dynamic click moves with gravity and bounces" {
+    let spec = default_map_spec()
+    spec.kind = "dynamic_click"
+    spec.motion = "parabolic"
+    spec.pillar = "DYNAMIC"
+    spec.target_count = 1
+    spec.gravity_min = 16.0
+    spec.gravity_max = 22.0
+    spec.speed_min = 3.0
+    spec.speed_max = 4.0
+    spec.scoring = "sqrt_acc"
+    let mr = mr_new(99)
+    mr_reset(mut mr, spec, 1, 0)
+    mr.running = true
+    let y0 = mr.bots[0].y
+    let _k = mr_step(mut mr, 40000000, false, 40000000)
+    assert mr.bots[0].y != y0
+    assert mr.gravities[0] >= 16.0 && mr.gravities[0] <= 22.0
+}
+
+test "mr_auto_regen restores hp off target and kills on target" {
+    let spec = default_map_spec()
+    spec.kind = "switch"
+    spec.motion = "static"
+    spec.pillar = "SWITCHING"
+    spec.fire_mode = "auto_hold"
+    spec.hp_mode = "auto_regen"
+    spec.regen_per_s = 50.0
+    spec.dps = 400.0
+    spec.scoring = "kills_frac"
+    spec.target_count = 1
+    let mr = mr_new(7)
+    mr_reset(mut mr, spec, 1, 0)
+    mr.running = true
+    let tp = mr_dir_ang(mr.bots[0].x, mr.bots[0].y, mr.bots[0].z)
+    mr.cam_yaw_deg = tp.yaw
+    mr.cam_pitch_deg = tp.pitch
+    // Partial damage
+    let _k0 = mr_step(mut mr, 50000000, true, 50000000)
+    let hp_damaged = mr.bots[0].hp
+    assert hp_damaged < 100.0 && hp_damaged > 0.0
+    // Release LMB -> regenerates
+    let _k1 = mr_step(mut mr, 50000000, false, 100000000)
+    assert mr.bots[0].hp > hp_damaged
+    // Hold LMB until kill
+    let killed = false
+    for s in 0..10 {
+        if mr_step(mut mr, 50000000, true, (150 + s * 50) * 1000000) {
+            killed = true
+        }
+    }
+    assert killed
+    assert mr.kills >= 1
+    assert mr.score >= 100
+}
+
+test "mr_ttl expires target and counts miss" {
+    let spec = default_map_spec()
+    spec.kind = "static"
+    spec.pillar = "TACFPS"
+    spec.target_count = 1
+    spec.ttl_ms = 100
+    let mr = mr_new(13)
+    mr_reset(mut mr, spec, 1, 0)
+    mr.running = true
+    let id0 = mr.bots[0].id
+    let _a = mr_step(mut mr, 50000000, false, 50000000)
+    let _b = mr_step(mut mr, 50000000, false, 100000000)
+    let _c = mr_step(mut mr, 20000000, false, 120000000)
+    assert mr.misses >= 1
+    assert mr.bots[0].id != id0
+}
+
+test "mr_tracking ticks_pct and mr_catalog_filter" {
+    let s1 = default_map_spec()
+    s1.id = "t1"
+    s1.pillar = "TRACKING"
+    s1.kind = "tracking"
+    s1.motion = "strafe_smooth"
+    s1.hp_mode = "invincible"
+    s1.fire_mode = "auto_hold"
+    s1.scoring = "ticks_pct"
+    s1.target_count = 1
+    s1.micro = 1
+    let s2 = default_map_spec()
+    s2.id = "c1"
+    s2.pillar = "CLICKING"
+    s2.micro = 0
+    let cat: Vec<MapSpec> = [s1, s2]
+    let only_m = mr_catalog_filter(cat, -1, true)
+    assert only_m.len() == 1
+    assert only_m[0] == 0
+    let only_trk = mr_catalog_filter(cat, 3, false)
+    assert only_trk.len() == 1
+    assert only_trk[0] == 0
+
+    let mr = mr_new(5)
+    mr_reset(mut mr, cat[0], 1, 0)
+    mr.running = true
+    let tp = mr_dir_ang(mr.bots[0].x, mr.bots[0].y, mr.bots[0].z)
+    mr.cam_yaw_deg = tp.yaw
+    mr.cam_pitch_deg = tp.pitch
+    let _k = mr_step(mut mr, 20000000, true, 20000000)
+    assert mr_is_on_target(mr)
+    assert mr_approx(mr_tot_pct(mr), 100.0, 0.5)
+    assert mr_primary_target_ang(mr).yaw == mr_primary_target_ang(mr).yaw
+}

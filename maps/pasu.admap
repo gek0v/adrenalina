@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=pasu
+name=Pasu
+pillar=DYNAMIC
+kind=dynamic_click
+description=Diagonal bots. Time your clicks.
+duration_s=60
+target_count=4
+target_radius=0.52
+target_collision=0
+wall_w=22.0
+wall_h=10.5
+speed_min=3.2
+speed_max=5.2
+switch_min_s=0.9
+switch_max_s=1.9
+dps=0.0
+motion=diagonal
+fire_mode=one_tap
+hp_mode=one_tap
+hfov_deg=103.0
+scoring=sqrt_acc

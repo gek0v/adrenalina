@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=devts_static
+name=devTS Static
+pillar=SWITCHING
+kind=switch
+description=5 static bots. Speed switching.
+duration_s=60
+target_count=5
+target_radius=0.54
+target_collision=0
+wall_w=24.0
+wall_h=10.0
+speed_min=0.0
+speed_max=0.0
+switch_min_s=0.0
+switch_max_s=0.0
+dps=400.0
+motion=static
+fire_mode=auto_hold
+hp_mode=auto_ttk
+hfov_deg=103.0
+scoring=kills_frac

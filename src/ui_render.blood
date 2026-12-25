@@ -72,7 +72,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, mr: MapRuntime, rk: RoundKinematics, hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     let acc_c = ui_accent_rgb(cfg.ui_accent_idx)
     let acr = acc_c.r.to_f32()
     let acg = acc_c.g.to_f32()
@@ -85,7 +85,9 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
     AdHost.draw_rect(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 0.05, 0.07, 0.10, 0.76)
     AdHost.draw_rect_border(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 1.2, acr * 0.55, acg * 0.55, acb * 0.55, 0.80)
 
-    if cfg.scenario_idx == SCENARIO_STATIC {
+    if mr.active {
+        draw_mr_hud_stats(mr, px, py)
+    } else if cfg.scenario_idx == SCENARIO_STATIC {
         let rem = static_time_remaining_s(scen)
         let acc = static_accuracy_pct(scen)
         let kpm = static_kpm(scen)
@@ -140,8 +142,11 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
 
         let is_finished = round_phase == 3
         if round_phase == 0 {
-            let title = "READY - ${scenario_name(cfg.scenario_idx)} [${difficulty_name(cfg.difficulty)}]"
-            let sub = if cfg.scenario_idx == SCENARIO_STATIC { "CLICK OR SPACE TO START" } else { "HOLD LMB TO TRACK - SPACE TO START" }
+            let m_lbl = if mr.active { mr.spec.name } else { scenario_name(cfg.scenario_idx) }
+            let title = "READY - $m_lbl [${difficulty_name(cfg.difficulty)}]"
+            let sub = if mr.active {
+                if mr.spec.fire_mode == "one_tap" { "CLICK OR SPACE TO START" } else { "HOLD LMB TO FIRE - SPACE TO START" }
+            } else if cfg.scenario_idx == SCENARIO_STATIC { "CLICK OR SPACE TO START" } else { "HOLD LMB TO TRACK - SPACE TO START" }
             let bw: f64 = 410.0
             let bh: f64 = 78.0
             let bx = (sw - bw) * 0.5
@@ -187,7 +192,7 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
 
         // End-of-round summary overlay with deterministic coach tip + telemetry badge
         if is_finished {
-            draw_round_summary(cfg, scen, dyn_scen, rk, hist, saved_id, sw, sh)
+            draw_round_summary(cfg, scen, dyn_scen, mr, rk, hist, saved_id, sw, sh)
         }
     }
 }
@@ -520,8 +525,8 @@ fn draw_tab2(m: MenuState, cfg: AppConfig, acc: Rgb, perf: AdPerfStats, p: UiRec
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true, acc)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, dyn_scen, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, catalog: [MapSpec], mr: MapRuntime, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, dyn_scen, mr, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
     if !m.open {
         draw_active_overlay(m.overlay_mode, cfg, ex, hist_rows, sw, sh)
         return
@@ -538,7 +543,8 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
 
     // Header
     host_draw_str((p.x + 24.0).to_f32(), (p.y + 20.0).to_f32(), 2.0, acr, acg, acb, 1.0, "ADRENALINA")
-    host_draw_str((p.x + 202.0).to_f32(), (p.y + 25.0).to_f32(), 1.25, 0.72, 0.80, 0.90, 1.0, "MAP: ${scenario_name(cfg.scenario_idx)} [${difficulty_name(cfg.difficulty)}]")
+    let hdr_map = if mr.active { mr.spec.name } else { scenario_name(cfg.scenario_idx) }
+    host_draw_str((p.x + 202.0).to_f32(), (p.y + 25.0).to_f32(), 1.25, 0.72, 0.80, 0.90, 1.0, "MAP: $hdr_map [${difficulty_name(cfg.difficulty)}]")
     let cm = config_cm_per_360(cfg)
     AdHost.draw_rect((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, acr * 0.16, acg * 0.16, acb * 0.16, 0.95)
     AdHost.draw_rect_border((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, 1.0, acr, acg, acb, 0.95)
@@ -566,7 +572,7 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     } else if m.tab == 2 {
         draw_tab2(m, cfg, acc, perf, p)
     } else if m.tab == 3 {
-        draw_tab3_scenarios(cfg, p)
+        draw_tab3_scenarios(m, cfg, catalog, mr, p)
     } else {
         draw_tab4_history(hist_rows, m.history_filter, m.history_diff, acc, p)
     }

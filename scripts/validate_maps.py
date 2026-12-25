@@ -1,4 +1,4 @@
-"""Zero-dependency validator CLI for adrenalina declarative .admap files."""
+"""Zero-dependency validator CLI for adrenalina declarative .admap files (v1/v2)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,34 @@ import re
 import sys
 from pathlib import Path
 
-MAP_HEADER = "# adrenalina map v1"
-VALID_PILLARS = ("CLICKING", "TRACKING", "REACTIVITY", "SWITCHING")
-VALID_KINDS = ("static", "tracking", "switch")
+MAP_HEADER_V1 = "# adrenalina map v1"
+MAP_HEADER_V2 = "# adrenalina map v2"
+VALID_HEADERS = (MAP_HEADER_V1, MAP_HEADER_V2)
+
+VALID_PILLARS = (
+    "CLICKING",
+    "DYNAMIC",
+    "LINEAR",
+    "TRACKING",
+    "REACTIVITY",
+    "SWITCHING",
+    "TACFPS",
+)
+VALID_KINDS = ("static", "tracking", "switch", "dynamic_click")
+VALID_MOTIONS = (
+    "static",
+    "linear",
+    "diagonal",
+    "parabolic",
+    "strafe_smooth",
+    "strafe_instant",
+    "arc_3d",
+    "peek",
+)
+VALID_FIRE_MODES = ("one_tap", "auto_hold", "pokeball")
+VALID_HP_MODES = ("one_tap", "invincible", "auto_ttk", "auto_regen", "gauntlet")
+VALID_SCORINGS = ("raw", "sqrt_acc", "mod_reload", "ticks_pct", "kills_frac")
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 
 REQUIRED_KEYS = (
@@ -30,7 +55,33 @@ REQUIRED_KEYS = (
     "switch_max_s",
     "dps",
 )
+OPTIONAL_V2_KEYS = (
+    "motion",
+    "fire_mode",
+    "hp_mode",
+    "hfov_deg",
+    "ttl_ms",
+    "regen_per_s",
+    "scoring",
+    "gravity_min",
+    "gravity_max",
+    "micro",
+)
 REQUIRED_KEY_SET = frozenset(REQUIRED_KEYS)
+ALLOWED_KEY_SET = REQUIRED_KEY_SET | frozenset(OPTIONAL_V2_KEYS)
+
+V2_DEFAULTS: dict[str, str] = {
+    "motion": "static",
+    "fire_mode": "one_tap",
+    "hp_mode": "one_tap",
+    "hfov_deg": "103.0",
+    "ttl_ms": "0",
+    "regen_per_s": "0.0",
+    "scoring": "raw",
+    "gravity_min": "0.0",
+    "gravity_max": "0.0",
+    "micro": "0",
+}
 
 
 def parse_int(key: str, raw: str, line_no: int) -> tuple[int | None, str | None]:
@@ -63,8 +114,11 @@ def validate_file(path: Path) -> tuple[dict[str, str], list[str]]:
 
     lines = text.splitlines()
     first_non_empty = next((ln.strip() for ln in lines if ln.strip()), "")
-    if first_non_empty != MAP_HEADER:
-        errors.append(f"first non-empty line must be {MAP_HEADER!r}, got {first_non_empty!r}")
+    if first_non_empty not in VALID_HEADERS:
+        expected = " or ".join(repr(h) for h in VALID_HEADERS)
+        errors.append(
+            f"first non-empty line must be {expected}, got {first_non_empty!r}"
+        )
 
     kv: dict[str, str] = {}
     line_nos: dict[str, int] = {}
@@ -81,11 +135,13 @@ def validate_file(path: Path) -> tuple[dict[str, str], list[str]]:
         if not key:
             errors.append(f"line {idx}: empty key")
             continue
-        if key not in REQUIRED_KEY_SET:
+        if key not in ALLOWED_KEY_SET:
             errors.append(f"line {idx}: unknown key {key!r}")
             continue
         if key in kv:
-            errors.append(f"line {idx}: duplicate key {key!r} (first on line {line_nos[key]})")
+            errors.append(
+                f"line {idx}: duplicate key {key!r} (first on line {line_nos[key]})"
+            )
             continue
         kv[key] = val
         line_nos[key] = idx
@@ -106,30 +162,39 @@ def validate_file(path: Path) -> tuple[dict[str, str], list[str]]:
             errors.append(
                 f"line {line_nos['name']}: 'name' length {len(kv['name'])} > 32"
             )
-    if "pillar" in kv and kv["pillar"] not in VALID_PILLARS:
-        errors.append(
-            f"line {line_nos['pillar']}: invalid 'pillar' {kv['pillar']!r} "
-            f"(expected one of {', '.join(VALID_PILLARS)})"
-        )
-    if "kind" in kv and kv["kind"] not in VALID_KINDS:
-        errors.append(
-            f"line {line_nos['kind']}: invalid 'kind' {kv['kind']!r} "
-            f"(expected one of {', '.join(VALID_KINDS)})"
-        )
     if "description" in kv:
         desc = kv["description"]
         if not desc:
-            errors.append(f"line {line_nos['description']}: 'description' must not be empty")
+            errors.append(
+                f"line {line_nos['description']}: 'description' must not be empty"
+            )
         elif len(desc) > 34:
             errors.append(
                 f"line {line_nos['description']}: 'description' length {len(desc)} > 34 "
                 "(cards clip past 34 chars)"
             )
 
-    int_ranges = {
+    enum_fields: dict[str, tuple[str, ...]] = {
+        "pillar": VALID_PILLARS,
+        "kind": VALID_KINDS,
+        "motion": VALID_MOTIONS,
+        "fire_mode": VALID_FIRE_MODES,
+        "hp_mode": VALID_HP_MODES,
+        "scoring": VALID_SCORINGS,
+    }
+    for key, allowed in enum_fields.items():
+        if key in kv and kv[key] not in allowed:
+            errors.append(
+                f"line {line_nos[key]}: invalid '{key}' {kv[key]!r} "
+                f"(expected one of {', '.join(allowed)})"
+            )
+
+    int_ranges: dict[str, tuple[int, int]] = {
         "duration_s": (10, 300),
         "target_count": (1, 16),
         "target_collision": (0, 1),
+        "ttl_ms": (0, 10000),
+        "micro": (0, 1),
     }
     for key, (lo, hi) in int_ranges.items():
         if key not in kv:
@@ -152,6 +217,10 @@ def validate_file(path: Path) -> tuple[dict[str, str], list[str]]:
         "switch_min_s": (0.0, None),
         "switch_max_s": (0.0, None),
         "dps": (0.0, None),
+        "hfov_deg": (60.0, 140.0),
+        "regen_per_s": (0.0, 500.0),
+        "gravity_min": (0.0, 80.0),
+        "gravity_max": (0.0, 80.0),
     }
     for key, (lo, hi) in float_ranges.items():
         if key not in kv:
@@ -168,17 +237,16 @@ def validate_file(path: Path) -> tuple[dict[str, str], list[str]]:
                 f"line {line_nos[key]}: '{key}' value {val} out of range {bound}"
             )
 
-    if "speed_min" in floats and "speed_max" in floats:
-        if floats["speed_max"] < floats["speed_min"]:
+    range_pairs = (
+        ("speed_min", "speed_max"),
+        ("switch_min_s", "switch_max_s"),
+        ("gravity_min", "gravity_max"),
+    )
+    for lo_key, hi_key in range_pairs:
+        if lo_key in floats and hi_key in floats and floats[hi_key] < floats[lo_key]:
             errors.append(
-                f"line {line_nos['speed_max']}: 'speed_max' ({floats['speed_max']}) "
-                f"< 'speed_min' ({floats['speed_min']})"
-            )
-    if "switch_min_s" in floats and "switch_max_s" in floats:
-        if floats["switch_max_s"] < floats["switch_min_s"]:
-            errors.append(
-                f"line {line_nos['switch_max_s']}: 'switch_max_s' ({floats['switch_max_s']}) "
-                f"< 'switch_min_s' ({floats['switch_min_s']})"
+                f"line {line_nos[hi_key]}: '{hi_key}' ({floats[hi_key]}) "
+                f"< '{lo_key}' ({floats[lo_key]})"
             )
 
     return kv, errors
@@ -198,15 +266,31 @@ def collect_targets(args: list[str], root: Path) -> list[Path]:
     return targets
 
 
+def detect_version(path: Path) -> str:
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped:
+                if stripped == MAP_HEADER_V2:
+                    return "v2"
+                if stripped == MAP_HEADER_V1:
+                    return "v1"
+                break
+    except (OSError, UnicodeDecodeError):
+        pass
+    return "?"
+
+
 def print_summary(rows: list[tuple[Path, dict[str, str], bool]]) -> None:
     header = (
-        f"{'ID':<16} {'PILLAR':<10} {'KIND':<8} {'N':>2} {'RAD':>4} "
+        f"{'ID':<20} {'V':<2} {'PILLAR':<10} {'KIND':<13} {'N':>2} {'RAD':>4} "
         f"{'WALL':>9} {'SPEED':>9} {'DPS':>5} {'DESC':>5}  STATUS"
     )
     print(header)
     print("-" * len(header))
-    for _path, kv, ok in rows:
+    for path, kv, ok in rows:
         mid = kv.get("id", "?")
+        ver = detect_version(path)
         pillar = kv.get("pillar", "?")
         kind = kv.get("kind", "?")
         cnt = kv.get("target_count", "?")
@@ -217,7 +301,7 @@ def print_summary(rows: list[tuple[Path, dict[str, str], bool]]) -> None:
         dlen = f"{len(kv.get('description', ''))}/34"
         status = "OK" if ok else "FAIL"
         print(
-            f"{mid:<16} {pillar:<10} {kind:<8} {cnt:>2} {rad:>4} "
+            f"{mid:<20} {ver:<2} {pillar:<10} {kind:<13} {cnt:>2} {rad:>4} "
             f"{wall:>9} {spd:>9} {dps:>5} {dlen:>5}  {status}"
         )
 

@@ -1,0 +1,26 @@
+# adrenalina map v2
+id=reactive_micro
+name=Reactive Micro
+pillar=REACTIVITY
+kind=tracking
+description=Tight instant micro-reversals.
+duration_s=60
+target_count=1
+target_radius=0.32
+target_collision=0
+wall_w=12.0
+wall_h=6.0
+speed_min=3.5
+speed_max=5.2
+switch_min_s=0.28
+switch_max_s=0.70
+dps=0.0
+motion=strafe_instant
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+regen_per_s=0.0
+scoring=ticks_pct
+gravity_min=0.0
+gravity_max=0.0
+micro=1

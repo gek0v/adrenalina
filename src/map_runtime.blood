@@ -1,0 +1,487 @@
+namespace adrenalina
+
+// Data-driven runtime executing any validated `.admap` v1/v2 `MapSpec`
+// using the shared `map_step_motion_state`, `map_score_compute`, and `ReloadState` primitives.
+
+pub struct MapRuntime {
+    pub active: bool
+    pub catalog_idx: i32
+    pub spec: MapSpec
+    pub reload: ReloadState
+    pub bots: Vec<DynBot>
+    pub gravities: Vec<f64>
+    pub ttls_ms: Vec<f64>
+    pub cam_yaw_deg: f64
+    pub cam_pitch_deg: f64
+    pub elapsed_ns: u64
+    pub running: bool
+    pub finished: bool
+    pub score: i32
+    pub hits: i32
+    pub misses: i32
+    pub kills: i32
+    pub tracked_ns: u64
+    pub active_fire_ns: u64
+    pub err_sq_sum: f64
+    pub err_samples: u64
+    pub lag_bias_sum: f64
+    pub avg_ttk_ms: f64
+    pub avg_overshoot_deg: f64
+    pub was_on_target: bool
+    pub last_target_pos: AngPos
+    pub last_flick_start: AngPos
+    pub last_nearest_pos: AngPos
+    pub last_kill_ns: u64
+    pub rng_state: u64
+    pub next_id: u64
+    pub base_radius: f64
+    pub difficulty: i32
+}
+
+priv fn mr_norm_diff(diff: i32) -> i32 {
+    if diff <= 0 { 0 } else if diff >= 2 { 2 } else { 1 }
+}
+
+priv fn mr_diff_rad_mult(diff: i32) -> f64 {
+    match mr_norm_diff(diff) { 0 => 1.28, 2 => 0.78, _ => 1.00 }
+}
+
+priv fn mr_diff_spd_mult(diff: i32) -> f64 {
+    match mr_norm_diff(diff) { 0 => 0.75, 2 => 1.25, _ => 1.00 }
+}
+
+@overflow(wrap)
+priv fn mr_rng_u64(mut mr: MapRuntime) -> u64 {
+    let x = if mr.rng_state == 0 { 0x9E3779B97F4A7C15 } else { mr.rng_state }
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    mr.rng_state = x
+    x * 0x2545F4914F6CDD1D
+}
+
+priv fn mr_rng_unit(mut mr: MapRuntime) -> f64 {
+    (mr_rng_u64(mut mr) >> 11).to_f64() / 9007199254740992.0
+}
+
+pub fn mr_pillar_to_scenario_idx(pillar: str) -> i32 {
+    if pillar == "TRACKING" { 1 } else if pillar == "REACTIVITY" { 2 } else if pillar == "SWITCHING" { 3 } else { 0 }
+}
+
+pub fn mr_catalog_filter(catalog: [MapSpec], pillar_filter: i32, micro_only: bool) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..catalog.len() {
+        let s = catalog[i]
+        let ok_p = pillar_filter < 0 || map_pillar_idx(s.pillar) == pillar_filter
+        let ok_m = !micro_only || s.micro != 0
+        if ok_p && ok_m {
+            out.push(i.to_i32())
+        }
+    }
+    out
+}
+
+pub fn mr_new(seed: u64) -> MapRuntime {
+    MapRuntime {
+        active: false,
+        catalog_idx: -1,
+        spec: default_map_spec(),
+        reload: reload_new(),
+        bots: [],
+        gravities: [],
+        ttls_ms: [],
+        cam_yaw_deg: 0.0,
+        cam_pitch_deg: 0.0,
+        elapsed_ns: 0,
+        running: false,
+        finished: false,
+        score: 0,
+        hits: 0,
+        misses: 0,
+        kills: 0,
+        tracked_ns: 0,
+        active_fire_ns: 0,
+        err_sq_sum: 0.0,
+        err_samples: 0,
+        lag_bias_sum: 0.0,
+        avg_ttk_ms: 0.0,
+        avg_overshoot_deg: 0.0,
+        was_on_target: false,
+        last_target_pos: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_flick_start: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_nearest_pos: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_kill_ns: 0,
+        rng_state: if seed == 0 { 0xCAFEBABE12345678 } else { seed },
+        next_id: 1,
+        base_radius: 0.55,
+        difficulty: 1,
+    }
+}
+
+priv fn mr_dir_ang(x: f64, y: f64, z: f64) -> AngPos {
+    AngPos { yaw: rad_to_deg(std.f64.atan2(x, z)), pitch: rad_to_deg(std.f64.atan2(y, std.f64.hypot(x, z))) }
+}
+
+priv fn mr_has_overlap(bots: [DynBot], skip_idx: u64, x: f64, y: f64, min_sep: f64) -> bool {
+    let min_sq = min_sep * min_sep
+    for i in 0..bots.len() {
+        if i == skip_idx || !bots[i].active { continue }
+        let dx = x - bots[i].x
+        let dy = y - bots[i].y
+        if dx * dx + dy * dy < min_sq { return true }
+    }
+    false
+}
+
+priv fn mr_spawn_bot(mut mr: MapRuntime, idx: u64, flash: f64) {
+    let r = std.f64.clamp(mr.spec.target_radius * mr_diff_rad_mult(mr.difficulty), 0.14, 1.80)
+    let half_w = std.f64.max(mr.spec.wall_w * 0.5 - r - 0.15, 0.4)
+    let half_h = std.f64.max(mr.spec.wall_h * 0.5 - r - 0.15, 0.4)
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    if mr.spec.target_count > 1 {
+        let min_sep = if mr.spec.target_collision != 0 { r * 2.35 } else { 0.0 }
+        let placed = false
+        for _ in 0..48 {
+            let cx = (mr_rng_unit(mut mr) * 2.0 - 1.0) * half_w
+            let cy = (mr_rng_unit(mut mr) * 2.0 - 1.0) * half_h
+            if min_sep <= 0.0 || !mr_has_overlap(mr.bots, idx, cx, cy, min_sep) {
+                x = cx
+                y = cy
+                placed = true
+                break
+            }
+        }
+        if !placed {
+            let u = mr_rng_unit(mut mr)
+            let v = mr_rng_unit(mut mr)
+            x = (u * 2.0 - 1.0) * half_w
+            y = (v * 2.0 - 1.0) * half_h
+        }
+    }
+    let sm = mr_diff_spd_mult(mr.difficulty)
+    let sp = (mr.spec.speed_min + (mr.spec.speed_max - mr.spec.speed_min) * mr_rng_unit(mut mr)) * sm
+    let dir = if (idx + mr.next_id) % 2 == 0 { 1.0 } else { -1.0 }
+    let vx: f64 = if mr.spec.motion == "static" { 0.0 } else { sp * dir }
+    let vy: f64 = if mr.spec.motion == "diagonal" { sp * 0.65 * (if mr_rng_unit(mut mr) >= 0.5 { 1.0 } else { -1.0 }) } else { 0.0 }
+    let grav: f64 = if mr.spec.gravity_max > 0.0 {
+        mr.spec.gravity_min + (mr.spec.gravity_max - mr.spec.gravity_min) * mr_rng_unit(mut mr)
+    } else { 0.0 }
+    if mr.spec.motion == "parabolic" {
+        y = -half_h * 0.75
+        vy = std.f64.sqrt(2.0 * std.f64.max(1.0, grav) * half_h * 1.35)
+    }
+    let sw_hi = std.f64.max(mr.spec.switch_min_s, mr.spec.switch_max_s)
+    let t_sw = mr.spec.switch_min_s + (sw_hi - mr.spec.switch_min_s) * mr_rng_unit(mut mr)
+    let id = mr.next_id
+    mr.next_id += 1
+    let max_hp: f64 = if mr.spec.fire_mode == "pokeball" { 40.0 } else { 100.0 }
+    let bot = DynBot {
+        x: x, y: y, z: WALL_DIST, vx: vx, vy: vy, radius: r,
+        hp: max_hp, max_hp: max_hp, active: true, on_target: false,
+        hit_flash: flash, switch_timer_s: t_sw, phase: mr_rng_unit(mut mr) * 6.2831853, id: id,
+    }
+    let ttl = if mr.spec.ttl_ms > 0 { mr.spec.ttl_ms.to_f64() } else { 0.0 }
+    if idx < mr.bots.len() {
+        mr.bots[idx] = bot
+        mr.gravities[idx] = grav
+        mr.ttls_ms[idx] = ttl
+    } else {
+        mr.bots.push(bot)
+        mr.gravities.push(grav)
+        mr.ttls_ms.push(ttl)
+    }
+}
+
+priv fn mr_clone_spec(s: MapSpec) -> MapSpec {
+    MapSpec {
+        id: s.id.clone(), name: s.name.clone(), pillar: s.pillar.clone(), kind: s.kind.clone(),
+        description: s.description.clone(), duration_s: s.duration_s, target_count: s.target_count,
+        target_radius: s.target_radius, target_collision: s.target_collision,
+        wall_w: s.wall_w, wall_h: s.wall_h, speed_min: s.speed_min, speed_max: s.speed_max,
+        switch_min_s: s.switch_min_s, switch_max_s: s.switch_max_s, dps: s.dps,
+        motion: s.motion.clone(), fire_mode: s.fire_mode.clone(), hp_mode: s.hp_mode.clone(),
+        hfov_deg: s.hfov_deg, ttl_ms: s.ttl_ms, regen_per_s: s.regen_per_s,
+        scoring: s.scoring.clone(), gravity_min: s.gravity_min, gravity_max: s.gravity_max, micro: s.micro,
+    }
+}
+
+pub fn mr_reset(mut mr: MapRuntime, spec: MapSpec, diff: i32, now_ns: u64) {
+    mr.spec = mr_clone_spec(spec)
+    mr.difficulty = mr_norm_diff(diff)
+    mr.reload = reload_new()
+    mr.cam_yaw_deg = 0.0
+    mr.cam_pitch_deg = 0.0
+    mr.elapsed_ns = 0
+    mr.running = false
+    mr.finished = false
+    mr.score = 0
+    mr.hits = 0
+    mr.misses = 0
+    mr.kills = 0
+    mr.tracked_ns = 0
+    mr.active_fire_ns = 0
+    mr.err_sq_sum = 0.0
+    mr.err_samples = 0
+    mr.lag_bias_sum = 0.0
+    mr.avg_ttk_ms = 0.0
+    mr.avg_overshoot_deg = 0.0
+    mr.was_on_target = false
+    mr.last_target_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    mr.last_flick_start = AngPos { yaw: 0.0, pitch: 0.0 }
+    mr.last_nearest_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    mr.last_kill_ns = now_ns
+    mr.bots.clear()
+    mr.gravities.clear()
+    mr.ttls_ms.clear()
+    let n = std.num.max(1, std.num.min(16, mr.spec.target_count)).to_u64()
+    for i in 0..n {
+        mr_spawn_bot(mut mr, i, 0.0)
+    }
+}
+
+pub fn mr_restart(mut mr: MapRuntime, diff: i32, now_ns: u64) {
+    let sp = mr_clone_spec(mr.spec)
+    mr_reset(mut mr, sp, diff, now_ns)
+}
+
+pub fn mr_apply_look(mut mr: MapRuntime, dyaw_deg: f64, dpitch_deg: f64) {
+    if std.f64.is_finite(dyaw_deg) {
+        let ny = mr.cam_yaw_deg + dyaw_deg
+        while ny > 180.0 { ny -= 360.0 }
+        while ny < -180.0 { ny += 360.0 }
+        mr.cam_yaw_deg = ny
+    }
+    if std.f64.is_finite(dpitch_deg) {
+        mr.cam_pitch_deg = std.f64.clamp(mr.cam_pitch_deg + dpitch_deg, -85.0, 85.0)
+    }
+}
+
+priv fn mr_ray_hit(bots: [DynBot], dx: f64, dy: f64, dz: f64) -> Option<u64> {
+    let best_i: u64 = 0
+    let best_t: f64 = 1000000000.0
+    let found = false
+    for i in 0..bots.len() {
+        let b = bots[i]
+        if !b.active { continue }
+        let proj = b.x * dx + b.y * dy + b.z * dz
+        if proj <= 0.0 { continue }
+        let c_sq = b.x * b.x + b.y * b.y + b.z * b.z
+        let disc = proj * proj - (c_sq - b.radius * b.radius)
+        if disc >= 0.0 {
+            let t = proj - std.f64.sqrt(disc)
+            if t >= 0.0 && t < best_t {
+                best_t = t
+                best_i = i
+                found = true
+            }
+        }
+    }
+    if found { .Some(best_i) } else { .None }
+}
+
+priv fn mr_nearest_ang(bots: [DynBot], pos: AngPos) -> AngPos {
+    let best_d: f64 = 1000000000.0
+    let best_p = pos
+    for i in 0..bots.len() {
+        let b = bots[i]
+        if !b.active { continue }
+        let p = mr_dir_ang(b.x, b.y, b.z)
+        let d = std.f64.hypot(pos.yaw - p.yaw, pos.pitch - p.pitch)
+        if d < best_d {
+            best_d = d
+            best_p = p
+        }
+    }
+    best_p
+}
+
+pub fn mr_is_on_target(mr: MapRuntime) -> bool {
+    let (dx, dy, dz) = static_forward_vec(mr.cam_yaw_deg, mr.cam_pitch_deg)
+    mr_ray_hit(mr.bots, dx, dy, dz) is .Some(_)
+}
+
+pub fn mr_primary_target_ang(mr: MapRuntime) -> AngPos {
+    let cur = AngPos { yaw: mr.cam_yaw_deg, pitch: mr.cam_pitch_deg }
+    mr_nearest_ang(mr.bots, cur)
+}
+
+pub fn mr_tot_pct(mr: MapRuntime) -> f64 {
+    if mr.active_fire_ns == 0 { 0.0 } else { (mr.tracked_ns.to_f64() / mr.active_fire_ns.to_f64()) * 100.0 }
+}
+
+pub fn mr_rmse_deg(mr: MapRuntime) -> f64 {
+    if mr.err_samples == 0 { 0.0 } else { std.f64.sqrt(mr.err_sq_sum / mr.err_samples.to_f64()) }
+}
+
+pub fn mr_lag_deg(mr: MapRuntime) -> f64 {
+    if mr.err_samples == 0 { 0.0 } else { mr.lag_bias_sum / mr.err_samples.to_f64() }
+}
+
+pub fn mr_accuracy_pct(mr: MapRuntime) -> f64 {
+    let tot = mr.hits + mr.misses
+    if tot <= 0 { 100.0 } else { (mr.hits.to_f64() / tot.to_f64()) * 100.0 }
+}
+
+pub fn mr_kpm(mr: MapRuntime) -> f64 {
+    let el_s = mr.elapsed_ns.to_f64() / 1000000000.0
+    if el_s <= 0.001 { 0.0 } else {
+        let count = if mr.spec.kind == "switch" || mr.spec.fire_mode == "pokeball" { mr.kills } else { mr.hits }
+        count.to_f64() / (el_s / 60.0)
+    }
+}
+
+pub fn mr_time_remaining_s(mr: MapRuntime) -> f64 {
+    let rem = mr.spec.duration_s.to_f64() - mr.elapsed_ns.to_f64() / 1000000000.0
+    if rem > 0.0 { rem } else { 0.0 }
+}
+
+priv fn mr_refresh_score(mut mr: MapRuntime) {
+    let partial: f64 = 0.0
+    for i in 0..mr.bots.len() {
+        let b = mr.bots[i]
+        if b.active && b.max_hp > 0.0 && b.hp < b.max_hp {
+            partial += (b.max_hp - b.hp) / b.max_hp
+        }
+    }
+    mr.score = map_score_compute(mr.spec.scoring, mr.hits, mr.misses, mr_tot_pct(mr), mr.kills, partial)
+}
+
+pub fn mr_fire_one_tap(mut mr: MapRuntime, now_ns: u64) -> ShotFeedback {
+    if !mr.running || mr.finished {
+        return ShotFeedback { hit: false, along_deg: 0.0, cross_deg: 0.0, radial_deg: 0.0, ttk_ms: 0.0 }
+    }
+    let shot_pos = AngPos { yaw: mr.cam_yaw_deg, pitch: mr.cam_pitch_deg }
+    let (dx, dy, dz) = static_forward_vec(mr.cam_yaw_deg, mr.cam_pitch_deg)
+    let hit_opt = mr_ray_hit(mr.bots, dx, dy, dz)
+    let is_hit = hit_opt is .Some(_)
+    if mr.spec.scoring == "mod_reload" {
+        if !reload_on_shot(mut mr.reload, is_hit) {
+            return ShotFeedback { hit: false, along_deg: 0.0, cross_deg: 0.0, radial_deg: 0.0, ttk_ms: 0.0 }
+        }
+    }
+    if hit_opt is .Some(hi) {
+        let b = mr.bots[hi]
+        let t_pos = mr_dir_ang(b.x, b.y, b.z)
+        let err = decompose_flick_error(mr.last_target_pos, t_pos, shot_pos)
+        let ttk_ms = if now_ns >= mr.last_kill_ns { (now_ns - mr.last_kill_ns).to_f64() / 1000000.0 } else { 0.0 }
+        mr.last_flick_start = mr.last_target_pos
+        mr.last_nearest_pos = mr_nearest_ang(mr.bots, mr.last_target_pos)
+        mr.last_target_pos = t_pos
+        mr.last_kill_ns = now_ns
+        mr.hits += 1
+        mr.kills += 1
+        let n_h = mr.hits.to_f64()
+        mr.avg_ttk_ms = mr.avg_ttk_ms + (ttk_ms - mr.avg_ttk_ms) / n_h
+        mr.avg_overshoot_deg = mr.avg_overshoot_deg + (err.along_path_deg - mr.avg_overshoot_deg) / n_h
+        mr_spawn_bot(mut mr, hi, 1.0)
+        mr_refresh_score(mut mr)
+        return ShotFeedback { hit: true, along_deg: err.along_path_deg, cross_deg: err.cross_path_deg, radial_deg: err.radial_deg, ttk_ms: ttk_ms }
+    }
+    mr.misses += 1
+    let near = mr_nearest_ang(mr.bots, shot_pos)
+    let err_m = decompose_flick_error(mr.last_target_pos, near, shot_pos)
+    mr_refresh_score(mut mr)
+    ShotFeedback { hit: false, along_deg: err_m.along_path_deg, cross_deg: err_m.cross_path_deg, radial_deg: err_m.radial_deg, ttk_ms: 0.0 }
+}
+
+pub fn mr_step(mut mr: MapRuntime, dt_ns: u64, lmb_down: bool, now_ns: u64) -> bool {
+    let step_ns: u64 = if dt_ns > 50000000 { 50000000 } else { dt_ns }
+    let dt_s = step_ns.to_f64() / 1000000000.0
+    let dt_ms = step_ns.to_f64() / 1000000.0
+    reload_tick(mut mr.reload, dt_ms)
+    if mr.finished || !mr.running {
+        return false
+    }
+    let sm = mr_diff_spd_mult(mr.difficulty)
+    let sp_lo = mr.spec.speed_min * sm
+    let sp_hi = mr.spec.speed_max * sm
+    let (dx, dy, dz) = static_forward_vec(mr.cam_yaw_deg, mr.cam_pitch_deg)
+    let killed = false
+    for i in 0..mr.bots.len() {
+        let b = mr.bots[i]
+        if b.hit_flash > 0.0 {
+            let nf = b.hit_flash - dt_s * 5.0
+            b.hit_flash = if nf > 0.0 { nf } else { 0.0 }
+        }
+        let hw = std.f64.max(mr.spec.wall_w * 0.5 - b.radius, 0.5)
+        let hh = std.f64.max(mr.spec.wall_h * 0.5 - b.radius, 0.5)
+        let g = mr.gravities[i]
+        let ru = mr_rng_unit(mut mr)
+        let rv = mr_rng_unit(mut mr)
+        map_step_motion_state(
+            mr.spec.motion, hw, hh, sp_lo, sp_hi,
+            mr.spec.switch_min_s, mr.spec.switch_max_s,
+            mr.spec.gravity_min, mr.spec.gravity_max, dt_s,
+            mut b.x, mut b.y, mut b.vx, mut b.vy, mut b.phase, mut b.switch_timer_s, mut g, ru, rv
+        )
+        b.on_target = false
+        mr.gravities[i] = g
+        mr.bots[i] = b
+        if mr.spec.ttl_ms > 0 {
+            let rem_ttl = mr.ttls_ms[i] - dt_ms
+            if rem_ttl <= 0.0 {
+                mr.misses += 1
+                mr_spawn_bot(mut mr, i, 0.0)
+            } else {
+                mr.ttls_ms[i] = rem_ttl
+            }
+        }
+    }
+    let hit_opt = mr_ray_hit(mr.bots, dx, dy, dz)
+    let on_tgt = false
+    if hit_opt is .Some(hi) {
+        on_tgt = true
+        let hb = mr.bots[hi]
+        hb.on_target = true
+        let auto_dmg = mr.spec.fire_mode == "auto_hold" || mr.spec.fire_mode == "pokeball"
+        if lmb_down && auto_dmg && (mr.spec.hp_mode == "auto_ttk" || mr.spec.hp_mode == "auto_regen") {
+            let eff_dps = if mr.spec.dps > 0.0 { mr.spec.dps } else { 340.0 }
+            hb.hp -= eff_dps * dt_s
+            hb.hit_flash = 0.35
+            if hb.hp <= 0.0 {
+                let ttk_ms = if now_ns >= mr.last_kill_ns { (now_ns - mr.last_kill_ns).to_f64() / 1000000.0 } else { 0.0 }
+                mr.last_kill_ns = now_ns
+                mr.kills += 1
+                mr.hits += 1
+                let nk = mr.kills.to_f64()
+                mr.avg_ttk_ms = mr.avg_ttk_ms + (ttk_ms - mr.avg_ttk_ms) / nk
+                mr.bots[hi] = hb
+                mr_spawn_bot(mut mr, hi, 1.0)
+                killed = true
+            } else {
+                mr.bots[hi] = hb
+            }
+        } else {
+            mr.bots[hi] = hb
+        }
+    }
+    if mr.spec.hp_mode == "auto_regen" && mr.spec.regen_per_s > 0.0 {
+        for j in 0..mr.bots.len() {
+            let rb = mr.bots[j]
+            if (!lmb_down || !rb.on_target) && rb.hp < rb.max_hp {
+                rb.hp = std.f64.min(rb.max_hp, rb.hp + mr.spec.regen_per_s * dt_s)
+                mr.bots[j] = rb
+            }
+        }
+    }
+    mr.was_on_target = on_tgt
+    if lmb_down && (mr.spec.kind == "tracking" || mr.spec.kind == "switch") {
+        mr.active_fire_ns += step_ns
+        if on_tgt { mr.tracked_ns += step_ns }
+    }
+    let tgt_p = mr_primary_target_ang(mr)
+    let err_d = std.f64.hypot(mr.cam_yaw_deg - tgt_p.yaw, mr.cam_pitch_deg - tgt_p.pitch)
+    mr.err_sq_sum += err_d * err_d
+    mr.err_samples += 1
+    mr.lag_bias_sum += mr.cam_yaw_deg - tgt_p.yaw
+    mr.elapsed_ns += step_ns
+    let dur_ns = mr.spec.duration_s.to_u64() * 1000000000
+    if mr.elapsed_ns >= dur_ns {
+        mr.elapsed_ns = dur_ns
+        mr.running = false
+        mr.finished = true
+    }
+    mr_refresh_score(mut mr)
+    killed
+}

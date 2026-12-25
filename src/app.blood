@@ -20,22 +20,6 @@ pub const PHASE_PLAYING: i32 = 2
 pub const PHASE_FINISHED: i32 = 3
 const COUNTDOWN_NS: u64 = 3000000000
 
-pub fn reset_active_scenario(
-    cfg: AppConfig,
-    mut scen: StaticScenario,
-    mut dyn_scen: DynamicScenario,
-    now_ns: u64
-) needs { AdTelem } {
-    static_set_difficulty(mut scen, cfg.difficulty)
-    dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
-    if cfg.scenario_idx == SCENARIO_STATIC {
-        static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
-    } else {
-        dyn_reset(mut dyn_scen, cfg.scenario_idx, cfg.round_duration_s, cfg.target_radius, now_ns)
-    }
-    AdTelem.reset()
-}
-
 pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
     run_app_ex(start_menu_open, start_tab, false, false)
 }
@@ -91,6 +75,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
     let dyn_scen = dyn_new(if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, t0_ns ^ 0xB16B00B5, cfg.round_duration_s, cfg.target_radius)
     dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
     dyn_reset(mut dyn_scen, if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, cfg.round_duration_s, cfg.target_radius, t0_ns)
+    let catalog = map_load_dir_specs("maps")
+    let mr = mr_new(t0_ns ^ 0x51C0FFEE)
+    host_log_str(0, "loaded ${catalog.len()} .admap scenarios from maps/")
     let menu = menu_new()
     menu.open = if demo.active { true } else { start_menu_open }
     menu.tab = if demo.active { 3 } else { if start_tab >= 0 && start_tab <= 4 { start_tab } else { 0 } }
@@ -162,7 +149,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                     AdHost.set_fullscreen(cfg.fullscreen)
                     menu.dirty = true
                 } else if key_ev.vk == VK_F3 {
-                    cfg.scenario_idx = (cfg.scenario_idx + 1) % SCENARIO_COUNT
+                    extras_cycle_catalog(mut cfg, catalog, mut mr, now_ns)
                     menu.dirty = true
                     reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
                     flick_path = []
@@ -263,7 +250,17 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 let ev_lmb_edge = (raw_ev.btn_mask & 0x0100) != 0
                 lmb_down = (raw_ev.btn_mask & 0x0001) != 0
                 let ev_flag: u32 = if lmb_down { 1 } else { 0 }
-                if cfg.scenario_idx == SCENARIO_STATIC {
+                if mr.active {
+                    if round_phase == PHASE_READY && ev_lmb_edge {
+                        mr_apply_look(mut mr, dyaw, -dpitch)
+                        round_phase = PHASE_COUNTDOWN
+                        countdown_ns = COUNTDOWN_NS
+                        prev_countdown_sec = 3
+                        AdAudio.play_hit()
+                    } else {
+                        extras_mr_raw_event(mut mr, mut ex, mut rk, mut flick_path, mut flick_times, mut flick_start_ns, raw_ev, dyaw, dpitch, ev_lmb_edge, ev_flag)
+                    }
+                } else if cfg.scenario_idx == SCENARIO_STATIC {
                     static_apply_look(mut scen, dyaw, -dpitch)
                     if round_phase == PHASE_READY && ev_lmb_edge {
                         round_phase = PHASE_COUNTDOWN
@@ -353,6 +350,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 menu.drag_id = DRAG_NONE
                 AdHost.set_cursor_locked(if round_phase == PHASE_FINISHED { 0 } else { 1 })
             } else if act == ACT_RESTART || act == ACT_SWITCH_SCENARIO {
+                if act == ACT_SWITCH_SCENARIO { extras_activate_catalog_slot(mut menu, mut cfg, catalog, mut mr, now_ns) } else if mr.active { mr_restart(mut mr, cfg.difficulty, now_ns) }
                 reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
                 flick_path = []
                 flick_times = []
@@ -413,6 +411,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                     let keep_yaw = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_yaw_deg } else { dyn_scen.cam_yaw_deg }
                     let keep_pitch = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_pitch_deg } else { dyn_scen.cam_pitch_deg }
                     reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                    if mr.active { mr_restart(mut mr, cfg.difficulty, now_ns) }
+                    if mr.active { mr.running = true }
+                    if mr.active { mr.last_kill_ns = now_ns }
                     if cfg.scenario_idx == SCENARIO_STATIC {
                         scen.cam_yaw_deg = keep_yaw
                         scen.cam_pitch_deg = keep_pitch
@@ -440,7 +441,19 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 }
             } else if round_phase == PHASE_PLAYING {
                 ex.round_elapsed_ms += dt_ms_f
-                if cfg.scenario_idx == SCENARIO_STATIC {
+                if mr.active {
+                    extras_mr_step_frame(mut mr, mut ex, dt_ns, dt_ms_f, lmb_down, focused, mut shot_sfx_cd_ns, now_ns)
+                    if mr.finished && !saved_round {
+                        saved_round = true
+                        round_phase = PHASE_FINISHED
+                        lmb_down = false
+                        AdHost.set_cursor_locked(0)
+                        AdAudio.play_round_done()
+                        last_saved_id = extras_flush_mr_round(mut cfg, mut menu, mr, aspect)
+                        history_rows = history_load_file(SESSIONS_CSV_PATH)
+                        round_hist = history_stats_mode(history_rows, cfg.scenario_idx, cfg.difficulty)
+                    }
+                } else if cfg.scenario_idx == SCENARIO_STATIC {
                     extras_record_static_frame(mut ex, scen)
                     static_tick(mut scen, dt_ns)
                     if scen.finished && !saved_round {
@@ -526,49 +539,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
         }
 
-        let sky = bg_sky_rgb(cfg.bg_theme_idx)
-        let wall = bg_wall_rgb(cfg.bg_theme_idx)
-        let grid = bg_grid_rgb(cfg.bg_theme_idx)
-        let vfov = config_vfov_deg(cfg, aspect)
-        let cam_yaw = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_yaw_deg } else { dyn_scen.cam_yaw_deg }
-        let cam_pitch = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_pitch_deg } else { dyn_scen.cam_pitch_deg }
-
-        AdHost.begin_frame(
-            sky.r.to_f32(), sky.g.to_f32(), sky.b.to_f32(),
-            wall.r.to_f32(), wall.g.to_f32(), wall.b.to_f32(),
-            grid.r.to_f32(), grid.g.to_f32(), grid.b.to_f32(),
-            cam_yaw.to_f32(), cam_pitch.to_f32(), vfov.to_f32(),
-            WALL_DIST.to_f32(), WALL_WIDTH.to_f32(), WALL_HEIGHT.to_f32(),
-            cfg.grid_mode
-        )
-
-        let tc = target_color_rgb(cfg.target_color_idx)
-        // Hide targets until the countdown finishes and the round timer starts (and on ROUND DONE).
-        if round_phase == PHASE_PLAYING {
-            if cfg.scenario_idx == SCENARIO_STATIC {
-                for i in 0..scen.targets.len() {
-                    let t = scen.targets[i]
-                    if t.active {
-                        AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), tc.r.to_f32(), tc.g.to_f32(), tc.b.to_f32(), t.hit_flash.to_f32())
-                    }
-                }
-            } else {
-                for i in 0..dyn_scen.bots.len() {
-                    let b = dyn_scen.bots[i]
-                    let t = dyn_bot_to_target(b)
-                    if t.active {
-                        let sr: f32 = if b.on_target { 0.20 } else { tc.r.to_f32() }
-                        let sg: f32 = if b.on_target { 1.00 } else { tc.g.to_f32() }
-                        let sb: f32 = if b.on_target { 0.45 } else { tc.b.to_f32() }
-                        let fl: f32 = if b.on_target { std.f64.max(t.hit_flash, 0.24).to_f32() } else { t.hit_flash.to_f32() }
-                        AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), sr, sg, sb, fl)
-                    }
-                }
-            }
-        }
-
+        render_scene_frame(cfg, scen, dyn_scen, mr, round_phase, aspect)
         AdHost.get_perf(mut perf)
-        render_overlay(menu, cfg, scen, dyn_scen, rk, history_rows, round_hist, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, ex, sw, sh)
+        render_overlay(menu, cfg, scen, dyn_scen, catalog, mr, rk, history_rows, round_hist, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, ex, sw, sh)
         if AdHost.end_frame(cfg.vsync) < 0 {
             host_log_str(2, "fatal D3D11 present failure, shutting down")
             running = false

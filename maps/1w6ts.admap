@@ -1,0 +1,23 @@
+# adrenalina map v2
+id=1w6ts
+name=1w6ts
+pillar=CLICKING
+kind=static
+description=6 small dots. Clean micro-clicks.
+duration_s=60
+target_count=6
+target_radius=0.32
+target_collision=0
+wall_w=18.0
+wall_h=9.5
+speed_min=0.0
+speed_max=0.0
+switch_min_s=0.0
+switch_max_s=0.0
+dps=0.0
+motion=static
+fire_mode=one_tap
+hp_mode=one_tap
+hfov_deg=103.0
+scoring=sqrt_acc
+micro=1

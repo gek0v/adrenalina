@@ -17,6 +17,16 @@ pub struct MapSpec {
     pub switch_min_s: f64
     pub switch_max_s: f64
     pub dps: f64
+    pub motion: str
+    pub fire_mode: str
+    pub hp_mode: str
+    pub hfov_deg: f64
+    pub ttl_ms: i32
+    pub regen_per_s: f64
+    pub scoring: str
+    pub gravity_min: f64
+    pub gravity_max: f64
+    pub micro: i32
 }
 
 pub fn default_map_spec() -> MapSpec {
@@ -37,6 +47,58 @@ pub fn default_map_spec() -> MapSpec {
         switch_min_s: 0.0,
         switch_max_s: 0.0,
         dps: 0.0,
+        motion: "static",
+        fire_mode: "one_tap",
+        hp_mode: "one_tap",
+        hfov_deg: 103.0,
+        ttl_ms: 0,
+        regen_per_s: 0.0,
+        scoring: "raw",
+        gravity_min: 0.0,
+        gravity_max: 0.0,
+        micro: 0,
+    }
+}
+
+priv fn map_default_motion(kind: str) -> str {
+    if kind == "tracking" {
+        "strafe_smooth"
+    } else if kind == "switch" {
+        "linear"
+    } else if kind == "dynamic_click" {
+        "diagonal"
+    } else {
+        "static"
+    }
+}
+
+priv fn map_default_fire_mode(kind: str) -> str {
+    if kind == "tracking" || kind == "switch" {
+        "auto_hold"
+    } else {
+        "one_tap"
+    }
+}
+
+priv fn map_default_hp_mode(kind: str) -> str {
+    if kind == "tracking" {
+        "invincible"
+    } else if kind == "switch" {
+        "auto_ttk"
+    } else {
+        "one_tap"
+    }
+}
+
+priv fn map_default_scoring(kind: str) -> str {
+    if kind == "tracking" {
+        "ticks_pct"
+    } else if kind == "switch" {
+        "kills_frac"
+    } else if kind == "dynamic_click" {
+        "sqrt_acc"
+    } else {
+        "raw"
     }
 }
 
@@ -57,6 +119,32 @@ priv fn map_parse_f64_or(val: str, fallback: f64) -> f64 {
     }
 }
 
+priv fn map_valid_pillar(p: str) -> bool {
+    p == "CLICKING" || p == "DYNAMIC" || p == "LINEAR" || p == "TRACKING"
+        || p == "REACTIVITY" || p == "SWITCHING" || p == "TACFPS"
+}
+
+priv fn map_valid_kind(k: str) -> bool {
+    k == "static" || k == "tracking" || k == "switch" || k == "dynamic_click"
+}
+
+priv fn map_valid_motion(m: str) -> bool {
+    m == "static" || m == "linear" || m == "diagonal" || m == "parabolic"
+        || m == "strafe_smooth" || m == "strafe_instant" || m == "arc_3d" || m == "peek"
+}
+
+priv fn map_valid_fire_mode(f: str) -> bool {
+    f == "one_tap" || f == "auto_hold" || f == "pokeball"
+}
+
+priv fn map_valid_hp_mode(h: str) -> bool {
+    h == "one_tap" || h == "invincible" || h == "auto_ttk" || h == "auto_regen" || h == "gauntlet"
+}
+
+priv fn map_valid_scoring(sc: str) -> bool {
+    sc == "raw" || sc == "sqrt_acc" || sc == "mod_reload" || sc == "ticks_pct" || sc == "kills_frac"
+}
+
 pub fn map_spec_validate(spec: MapSpec) -> (bool, str) {
     if spec.id.trim().is_empty() {
         return (false, "id must not be empty")
@@ -64,12 +152,11 @@ pub fn map_spec_validate(spec: MapSpec) -> (bool, str) {
     if spec.name.trim().is_empty() {
         return (false, "name must not be empty")
     }
-    if spec.pillar.trim().is_empty() {
-        return (false, "pillar must not be empty")
+    if !map_valid_pillar(spec.pillar.trim()) {
+        return (false, "pillar must be CLICKING, DYNAMIC, LINEAR, TRACKING, REACTIVITY, SWITCHING, or TACFPS")
     }
-    let k = spec.kind.trim()
-    if k != "static" && k != "tracking" && k != "switch" {
-        return (false, "kind must be static, tracking, or switch")
+    if !map_valid_kind(spec.kind.trim()) {
+        return (false, "kind must be static, tracking, switch, or dynamic_click")
     }
     if spec.duration_s < 10 || spec.duration_s > 300 {
         return (false, "duration_s must be in [10, 300]")
@@ -98,11 +185,38 @@ pub fn map_spec_validate(spec: MapSpec) -> (bool, str) {
     if spec.dps < 0.0 {
         return (false, "dps must be >= 0.0")
     }
+    if !map_valid_motion(spec.motion.trim()) {
+        return (false, "motion must be static, linear, diagonal, parabolic, strafe_smooth, strafe_instant, arc_3d, or peek")
+    }
+    if !map_valid_fire_mode(spec.fire_mode.trim()) {
+        return (false, "fire_mode must be one_tap, auto_hold, or pokeball")
+    }
+    if !map_valid_hp_mode(spec.hp_mode.trim()) {
+        return (false, "hp_mode must be one_tap, invincible, auto_ttk, auto_regen, or gauntlet")
+    }
+    if spec.hfov_deg < 60.0 || spec.hfov_deg > 140.0 {
+        return (false, "hfov_deg must be in [60.0, 140.0]")
+    }
+    if spec.ttl_ms < 0 || spec.ttl_ms > 10000 {
+        return (false, "ttl_ms must be in [0, 10000]")
+    }
+    if spec.regen_per_s < 0.0 || spec.regen_per_s > 500.0 {
+        return (false, "regen_per_s must be in [0.0, 500.0]")
+    }
+    if !map_valid_scoring(spec.scoring.trim()) {
+        return (false, "scoring must be raw, sqrt_acc, mod_reload, ticks_pct, or kills_frac")
+    }
+    if spec.gravity_min < 0.0 || spec.gravity_min > 80.0 || spec.gravity_max < spec.gravity_min || spec.gravity_max > 80.0 {
+        return (false, "gravity range must satisfy 0.0 <= gravity_min <= gravity_max <= 80.0")
+    }
+    if spec.micro != 0 && spec.micro != 1 {
+        return (false, "micro must be 0 or 1")
+    }
     (true, "")
 }
 
 pub fn map_spec_to_text(spec: MapSpec) -> str {
-    let out = "# adrenalina map v1\n"
+    let out = "# adrenalina map v2\n"
     out.push("id=${spec.id}\n")
     out.push("name=${spec.name}\n")
     out.push("pillar=${spec.pillar}\n")
@@ -119,10 +233,28 @@ pub fn map_spec_to_text(spec: MapSpec) -> str {
     out.push("switch_min_s=${spec.switch_min_s}\n")
     out.push("switch_max_s=${spec.switch_max_s}\n")
     out.push("dps=${spec.dps}\n")
+    out.push("motion=${spec.motion}\n")
+    out.push("fire_mode=${spec.fire_mode}\n")
+    out.push("hp_mode=${spec.hp_mode}\n")
+    out.push("hfov_deg=${spec.hfov_deg}\n")
+    out.push("ttl_ms=${spec.ttl_ms}\n")
+    out.push("regen_per_s=${spec.regen_per_s}\n")
+    out.push("scoring=${spec.scoring}\n")
+    out.push("gravity_min=${spec.gravity_min}\n")
+    out.push("gravity_max=${spec.gravity_max}\n")
+    out.push("micro=${spec.micro}\n")
     out
 }
 
-priv fn map_apply_entry(mut s: MapSpec, key: str, val: str) {
+priv fn map_apply_entry(
+    mut s: MapSpec,
+    key: str,
+    val: str,
+    mut has_motion: bool,
+    mut has_fire: bool,
+    mut has_hp: bool,
+    mut has_scoring: bool,
+) {
     if key == "id" {
         s.id = val.clone()
     } else if key == "name" {
@@ -155,11 +287,39 @@ priv fn map_apply_entry(mut s: MapSpec, key: str, val: str) {
         s.switch_max_s = map_parse_f64_or(val, s.switch_max_s)
     } else if key == "dps" {
         s.dps = map_parse_f64_or(val, s.dps)
+    } else if key == "motion" {
+        s.motion = val.clone()
+        has_motion = true
+    } else if key == "fire_mode" {
+        s.fire_mode = val.clone()
+        has_fire = true
+    } else if key == "hp_mode" {
+        s.hp_mode = val.clone()
+        has_hp = true
+    } else if key == "hfov_deg" {
+        s.hfov_deg = map_parse_f64_or(val, s.hfov_deg)
+    } else if key == "ttl_ms" {
+        s.ttl_ms = map_parse_i32_or(val, s.ttl_ms)
+    } else if key == "regen_per_s" {
+        s.regen_per_s = map_parse_f64_or(val, s.regen_per_s)
+    } else if key == "scoring" {
+        s.scoring = val.clone()
+        has_scoring = true
+    } else if key == "gravity_min" {
+        s.gravity_min = map_parse_f64_or(val, s.gravity_min)
+    } else if key == "gravity_max" {
+        s.gravity_max = map_parse_f64_or(val, s.gravity_max)
+    } else if key == "micro" {
+        s.micro = map_parse_i32_or(val, s.micro)
     }
 }
 
 pub fn map_spec_from_text(text: str) -> MapSpec {
     let spec = default_map_spec()
+    let has_motion = false
+    let has_fire = false
+    let has_hp = false
+    let has_scoring = false
     let lines = text.lines()
     for i in 0..lines.len() {
         let line = lines[i].trim()
@@ -175,7 +335,20 @@ pub fn map_spec_from_text(text: str) -> MapSpec {
         }
         let key = line[0..eq].trim()
         let val = line[(eq + 1)..line.len()].trim()
-        map_apply_entry(mut spec, key, val)
+        map_apply_entry(mut spec, key, val, mut has_motion, mut has_fire, mut has_hp, mut has_scoring)
+    }
+    let k = spec.kind.trim()
+    if !has_motion {
+        spec.motion = map_default_motion(k)
+    }
+    if !has_fire {
+        spec.fire_mode = map_default_fire_mode(k)
+    }
+    if !has_hp {
+        spec.hp_mode = map_default_hp_mode(k)
+    }
+    if !has_scoring {
+        spec.scoring = map_default_scoring(k)
     }
     spec
 }

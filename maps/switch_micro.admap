@@ -1,0 +1,26 @@
+# adrenalina map v2
+id=switch_micro
+name=Switch Micro
+pillar=SWITCHING
+kind=switch
+description=Tight linear micro-switching.
+duration_s=60
+target_count=4
+target_radius=0.32
+target_collision=0
+wall_w=12.0
+wall_h=6.5
+speed_min=1.2
+speed_max=2.4
+switch_min_s=1.0
+switch_max_s=2.2
+dps=360.0
+motion=linear
+fire_mode=auto_hold
+hp_mode=auto_ttk
+hfov_deg=103.0
+regen_per_s=0.0
+scoring=kills_frac
+gravity_min=0.0
+gravity_max=0.0
+micro=1

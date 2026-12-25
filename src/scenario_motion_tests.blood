@@ -1,0 +1,136 @@
+namespace adrenalina
+
+fn sm_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "map_pillar_idx and map_pillar_label cover all 7 pillars" {
+    assert map_pillar_idx("CLICKING") == 0
+    assert map_pillar_idx("DYNAMIC") == 1
+    assert map_pillar_idx("LINEAR") == 2
+    assert map_pillar_idx("TRACKING") == 3
+    assert map_pillar_idx("REACTIVITY") == 4
+    assert map_pillar_idx("SWITCHING") == 5
+    assert map_pillar_idx("TACFPS") == 6
+    assert map_pillar_idx("UNKNOWN") == 7
+
+    assert map_pillar_label(0) == "STATIC"
+    assert map_pillar_label(1) == "DYNAMIC"
+    assert map_pillar_label(2) == "LINEAR"
+    assert map_pillar_label(3) == "SMOOTH"
+    assert map_pillar_label(4) == "REACTIVE"
+    assert map_pillar_label(5) == "SWITCH"
+    assert map_pillar_label(6) == "TACFPS"
+    assert map_pillar_label(99) == "STATIC"
+}
+
+test "map_score_compute handles all scoring modes" {
+    // raw: max(0, hits*100 - misses*25)
+    assert map_score_compute("raw", 10, 4, 0.0, 0, 0.0) == 900
+    assert map_score_compute("raw", 1, 10, 0.0, 0, 0.0) == 0
+
+    // sqrt_acc: round(hits * sqrt(acc) * 100); 9 hits, 16 misses => acc = 9/25 = 0.36 => sqrt = 0.6 => 540
+    assert map_score_compute("sqrt_acc", 9, 16, 0.0, 0, 0.0) == 540
+
+    // mod_reload: hits * 100
+    assert map_score_compute("mod_reload", 12, 3, 0.0, 0, 0.0) == 1200
+
+    // ticks_pct: round(tot_pct * 100)
+    assert map_score_compute("ticks_pct", 0, 0, 64.57, 0, 0.0) == 6457
+
+    // kills_frac: round((kills + partial_frac) * 100)
+    assert map_score_compute("kills_frac", 0, 0, 0.0, 14, 0.65) == 1465
+}
+
+test "ReloadState hit refund double miss and reload tick" {
+    let r = reload_new()
+    assert r.ammo == 100
+    assert r.clip == 100
+    assert r.cost == 30
+    assert r.refund == 37
+
+    // Hit spends 30 and refunds 37, clamped at clip=100
+    assert reload_on_shot(mut r, true)
+    assert r.ammo == 100
+    assert r.misses_in_row == 0
+    assert r.reload_ms == 0.0
+
+    // 1 miss spends 30 -> 70
+    assert reload_on_shot(mut r, false)
+    assert r.ammo == 70
+    assert r.misses_in_row == 1
+    assert r.reload_ms == 0.0
+
+    // 2nd consecutive miss triggers reload
+    assert reload_on_shot(mut r, false)
+    assert r.ammo == 40
+    assert r.reload_ms > 0.0
+
+    // Cannot shoot while reloading
+    assert !reload_on_shot(mut r, true)
+
+    // Tick partway through reload
+    reload_tick(mut r, 300.0)
+    assert r.reload_ms > 0.0
+
+    // Finish reload -> restores clip
+    reload_tick(mut r, 500.0)
+    assert r.reload_ms == 0.0
+    assert r.ammo == 100
+    assert r.misses_in_row == 0
+}
+
+test "map_step_motion_state handles all 8 profiles cleanly" {
+    let profiles = ["static", "linear", "diagonal", "parabolic", "strafe_smooth", "strafe_instant", "arc_3d", "peek"]
+    for i in 0..profiles.len() {
+        let p = profiles[i]
+        let x = 0.0
+        let y = 0.0
+        let vx = 0.0
+        let vy = 0.0
+        let phase = 0.0
+        let timer = 0.1
+        let grav = 0.0
+        for step in 0..40 {
+            let u = (step.to_f64() * 0.13) - std.f64.floor(step.to_f64() * 0.13)
+            let v = (step.to_f64() * 0.29) - std.f64.floor(step.to_f64() * 0.29)
+            map_step_motion_state(
+                p, 9.0, 4.5, 2.0, 6.0, 0.2, 0.6, 10.0, 22.0, 0.025,
+                mut x, mut y, mut vx, mut vy, mut phase, mut timer, mut grav, u, v,
+            )
+            assert std.f64.is_finite(x)
+            assert std.f64.is_finite(y)
+            assert std.f64.abs(x) <= 9.0001
+            assert std.f64.abs(y) <= 4.5001
+        }
+        if p == "static" {
+            assert sm_approx_eq(x, 0.0, 0.0001)
+            assert sm_approx_eq(y, 0.0, 0.0001)
+        }
+        if p == "parabolic" {
+            assert grav >= 10.0 && grav <= 22.0
+        }
+    }
+}
+
+test "map_load_dir_specs filters validates and sorts deterministically" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("tmp_maps")?
+        let m_tac = "# adrenalina map v2\nid=peek_b\nname=Peek B\npillar=TACFPS\nkind=static\nmicro=0\n"
+        let m_clk_micro = "# adrenalina map v2\nid=clk_m\nname=Clk Micro\npillar=CLICKING\nkind=static\nmicro=1\n"
+        let m_clk_main = "# adrenalina map v1\nid=clk_a\nname=Clk A\npillar=CLICKING\nkind=static\n"
+        let m_bad = "# adrenalina map v2\nid=bad\nname=Bad\npillar=INVALID\nkind=static\n"
+        let m_txt = "not a map"
+        std.sys.write_text("tmp_maps/z.admap", m_tac)?
+        std.sys.write_text("tmp_maps/b.admap", m_clk_micro)?
+        std.sys.write_text("tmp_maps/a.admap", m_clk_main)?
+        std.sys.write_text("tmp_maps/bad.admap", m_bad)?
+        std.sys.write_text("tmp_maps/notes.txt", m_txt)?
+
+        let loaded = map_load_dir_specs("tmp_maps")
+        assert loaded.len() == 3
+        assert loaded[0].id == "clk_a"
+        assert loaded[1].id == "clk_m"
+        assert loaded[2].id == "peek_b"
+    }
+}

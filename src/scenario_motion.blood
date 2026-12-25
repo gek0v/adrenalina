@@ -1,0 +1,391 @@
+namespace adrenalina
+
+// Pure-Blood helpers for .admap v2 pillar metadata, scoring formulas,
+// reload mechanics, 8 target motion profiles, and directory catalog loading.
+
+pub fn map_pillar_idx(pillar: str) -> i32 {
+    if pillar == "CLICKING" {
+        0
+    } else if pillar == "DYNAMIC" {
+        1
+    } else if pillar == "LINEAR" {
+        2
+    } else if pillar == "TRACKING" {
+        3
+    } else if pillar == "REACTIVITY" {
+        4
+    } else if pillar == "SWITCHING" {
+        5
+    } else if pillar == "TACFPS" {
+        6
+    } else {
+        7
+    }
+}
+
+pub fn map_pillar_label(idx: i32) -> str {
+    if idx == 0 {
+        "STATIC"
+    } else if idx == 1 {
+        "DYNAMIC"
+    } else if idx == 2 {
+        "LINEAR"
+    } else if idx == 3 {
+        "SMOOTH"
+    } else if idx == 4 {
+        "REACTIVE"
+    } else if idx == 5 {
+        "SWITCH"
+    } else if idx == 6 {
+        "TACFPS"
+    } else {
+        "STATIC"
+    }
+}
+
+pub fn map_score_compute(
+    scoring: str,
+    hits: i32,
+    misses: i32,
+    tot_pct: f64,
+    kills: i32,
+    partial_frac: f64,
+) -> i32 {
+    if scoring == "sqrt_acc" {
+        let h = std.f64.max(0.0, hits.to_f64())
+        let m = std.f64.max(0.0, misses.to_f64())
+        let total = std.f64.max(1.0, h + m)
+        let acc = h / total
+        std.f64.round(h * std.f64.sqrt(acc) * 100.0).to_i32_sat()
+    } else if scoring == "mod_reload" {
+        std.num.max(0, hits) * 100
+    } else if scoring == "ticks_pct" {
+        std.f64.round(std.f64.max(0.0, tot_pct) * 100.0).to_i32_sat()
+    } else if scoring == "kills_frac" {
+        let k = std.f64.max(0.0, kills.to_f64())
+        let pf = std.f64.max(0.0, partial_frac)
+        std.f64.round((k + pf) * 100.0).to_i32_sat()
+    } else {
+        std.num.max(0, hits * 100 - misses * 25)
+    }
+}
+
+@derive(Copy)
+pub struct ReloadState {
+    pub ammo: i32
+    pub clip: i32
+    pub cost: i32
+    pub refund: i32
+    pub misses_in_row: i32
+    pub reload_ms: f64
+}
+
+pub fn reload_new() -> ReloadState {
+    ReloadState {
+        ammo: 100,
+        clip: 100,
+        cost: 30,
+        refund: 37,
+        misses_in_row: 0,
+        reload_ms: 0.0,
+    }
+}
+
+pub fn reload_tick(mut r: ReloadState, dt_ms: f64) {
+    if r.reload_ms <= 0.0 {
+        return
+    }
+    let step = std.f64.max(0.0, dt_ms)
+    r.reload_ms = r.reload_ms - step
+    if r.reload_ms <= 0.0 {
+        r.reload_ms = 0.0
+        r.ammo = r.clip
+        r.misses_in_row = 0
+    }
+}
+
+pub fn reload_on_shot(mut r: ReloadState, hit: bool) -> bool {
+    if r.reload_ms > 0.0 {
+        return false
+    }
+    if r.ammo < r.cost {
+        r.reload_ms = 650.0
+        r.misses_in_row = 0
+        return false
+    }
+    r.ammo = r.ammo - r.cost
+    if hit {
+        r.ammo = std.num.min(r.clip, r.ammo + r.refund)
+        r.misses_in_row = 0
+    } else {
+        r.misses_in_row = r.misses_in_row + 1
+        if r.misses_in_row >= 2 || r.ammo < r.cost {
+            r.reload_ms = 650.0
+            r.misses_in_row = 0
+        }
+    }
+    true
+}
+
+priv fn motion_clamp01(u: f64) -> f64 {
+    if u < 0.0 {
+        0.0
+    } else if u > 1.0 {
+        1.0
+    } else {
+        u
+    }
+}
+
+priv fn motion_lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * motion_clamp01(t)
+}
+
+priv fn motion_soft_repel(pos: f64, half_ext: f64, mut vel: f64, accel: f64, dt: f64) {
+    let margin = half_ext * 0.85
+    if pos > margin && vel > 0.0 {
+        let frac = std.f64.min(1.0, (pos - margin) / std.f64.max(0.05, half_ext - margin))
+        vel = vel - accel * frac * dt
+    } else if pos < -margin && vel < 0.0 {
+        let frac = std.f64.min(1.0, (-pos - margin) / std.f64.max(0.05, half_ext - margin))
+        vel = vel + accel * frac * dt
+    }
+}
+
+pub fn map_step_motion_state(
+    motion: str,
+    half_w: f64,
+    half_h: f64,
+    speed_min: f64,
+    speed_max: f64,
+    switch_min_s: f64,
+    switch_max_s: f64,
+    g_min: f64,
+    g_max: f64,
+    dt_s: f64,
+    mut x: f64,
+    mut y: f64,
+    mut vx: f64,
+    mut vy: f64,
+    mut phase: f64,
+    mut timer_s: f64,
+    mut gravity: f64,
+    rand_u: f64,
+    rand_v: f64,
+) {
+    if dt_s <= 0.0 {
+        return
+    }
+    let dt = std.f64.min(dt_s, 0.1)
+    let u = motion_clamp01(rand_u)
+    let v = motion_clamp01(rand_v)
+    let hw = std.f64.max(0.5, half_w)
+    let hh = std.f64.max(0.5, half_h)
+    let sp_lo = std.f64.max(0.0, speed_min)
+    let sp_hi = std.f64.max(sp_lo, speed_max)
+    let sw_lo = std.f64.max(0.05, switch_min_s)
+    let sw_hi = std.f64.max(sw_lo, switch_max_s)
+
+    if motion == "static" {
+        vx = 0.0
+        vy = 0.0
+        return
+    }
+
+    if motion == "linear" {
+        if std.f64.abs(vx) < 0.001 {
+            let spd = motion_lerp(sp_lo, sp_hi, u)
+            vx = if v >= 0.5 { spd } else { -spd }
+        }
+        vy = 0.0
+        motion_soft_repel(x, hw, mut vx, sp_hi * 3.0 + 1.0, dt)
+        x = x + vx * dt
+        if x > hw { x = hw; vx = -std.f64.max(sp_lo, std.f64.abs(vx)) }
+        else if x < -hw { x = -hw; vx = std.f64.max(sp_lo, std.f64.abs(vx)) }
+        y = std.f64.clamp(y, -hh, hh)
+        return
+    }
+
+    if motion == "diagonal" {
+        if std.f64.abs(vx) < 0.001 && std.f64.abs(vy) < 0.001 {
+            let spd = std.f64.max(0.5, motion_lerp(sp_lo, sp_hi, u))
+            let ang = motion_lerp(0.35, 1.25, v)
+            vx = spd * std.f64.cos(ang)
+            vy = spd * std.f64.sin(ang)
+        }
+        x = x + vx * dt
+        y = y + vy * dt
+        if x > hw { x = hw; vx = -std.f64.abs(vx) } else if x < -hw { x = -hw; vx = std.f64.abs(vx) }
+        if y > hh { y = hh; vy = -std.f64.abs(vy) } else if y < -hh { y = -hh; vy = std.f64.abs(vy) }
+        return
+    }
+
+    if motion == "parabolic" {
+        let glo = std.f64.max(0.5, g_min)
+        let ghi = std.f64.max(glo, g_max)
+        if gravity <= 0.0 { gravity = motion_lerp(glo, ghi, u) }
+        if std.f64.abs(vx) < 0.001 {
+            let spd = motion_lerp(sp_lo, sp_hi, u)
+            vx = if v >= 0.5 { spd } else { -spd }
+        }
+        vy = vy - gravity * dt
+        x = x + vx * dt
+        y = y + vy * dt
+        if x > hw { x = hw; vx = -std.f64.abs(vx) } else if x < -hw { x = -hw; vx = std.f64.abs(vx) }
+        if y <= -hh {
+            y = -hh
+            gravity = motion_lerp(glo, ghi, u)
+            let bounce_h = hh * motion_lerp(1.1, 1.75, v)
+            vy = std.f64.sqrt(2.0 * gravity * bounce_h)
+        } else if y > hh {
+            y = hh
+            vy = -std.f64.abs(vy) * 0.5
+        }
+        return
+    }
+
+    if motion == "strafe_smooth" {
+        timer_s = timer_s - dt
+        phase = phase + dt * (1.2 + sp_hi * 0.12)
+        if timer_s <= 0.0 {
+            let target_spd = motion_lerp(sp_lo, sp_hi, u)
+            let dir = if v >= 0.5 { 1.0 } else { -1.0 }
+            vx = vx + (dir * target_spd - vx) * 0.35
+            timer_s = motion_lerp(sw_lo, sw_hi, v)
+        }
+        motion_soft_repel(x, hw, mut vx, sp_hi * 6.0 + 4.0, dt)
+        let target_vy = std.f64.cos(phase) * (sp_lo * 0.25)
+        vy = vy + (target_vy - vy) * std.f64.min(1.0, dt * 4.0)
+        x = x + vx * dt
+        y = y + vy * dt
+        if x > hw { x = hw; vx = -std.f64.abs(vx) } else if x < -hw { x = -hw; vx = std.f64.abs(vx) }
+        if y > hh { y = hh; vy = -std.f64.abs(vy) } else if y < -hh { y = -hh; vy = std.f64.abs(vy) }
+        return
+    }
+
+    if motion == "strafe_instant" {
+        timer_s = timer_s - dt
+        if timer_s <= 0.0 || std.f64.abs(vx) < 0.001 {
+            let spd = motion_lerp(sp_lo, sp_hi, u)
+            let flip = if vx > 0.0 {
+                -1.0
+            } else if vx < 0.0 {
+                1.0
+            } else if v >= 0.5 {
+                1.0
+            } else {
+                -1.0
+            }
+            vx = flip * spd
+            vy = (v - 0.5) * sp_lo * 0.4
+            timer_s = motion_lerp(sw_lo, sw_hi, v)
+        }
+        x = x + vx * dt
+        y = y + vy * dt
+        if x > hw { x = hw; vx = -std.f64.max(sp_lo, std.f64.abs(vx)) }
+        else if x < -hw { x = -hw; vx = std.f64.max(sp_lo, std.f64.abs(vx)) }
+        if y > hh { y = hh; vy = -std.f64.abs(vy) } else if y < -hh { y = -hh; vy = std.f64.abs(vy) }
+        return
+    }
+
+    if motion == "arc_3d" {
+        let rate = 0.8 + motion_lerp(sp_lo, sp_hi, 0.5) * 0.25
+        phase = phase + dt * rate
+        let nx = std.f64.sin(phase) * (hw * 0.82)
+        let ny = std.f64.sin(phase * 2.0) * (hh * 0.45)
+        vx = (nx - x) / dt
+        vy = (ny - y) / dt
+        x = nx
+        y = ny
+        return
+    }
+
+    // "peek": quick lateral step-out alternating with short pause.
+    timer_s = timer_s - dt
+    if timer_s <= 0.0 {
+        phase = phase + 1.0
+        if phase > 1.5 {
+            phase = 0.0
+        }
+        if phase < 0.5 {
+            let spd = motion_lerp(sp_lo, sp_hi, u)
+            vx = if x >= 0.0 { -spd } else { spd }
+            timer_s = motion_lerp(sw_lo, sw_hi, u) * 0.6
+        } else {
+            vx = 0.0
+            timer_s = motion_lerp(sw_lo, sw_hi, v)
+        }
+    }
+    vy = 0.0
+    x = x + vx * dt
+    if x > hw {
+        x = hw
+        vx = -std.f64.abs(vx)
+    } else if x < -hw {
+        x = -hw
+        vx = std.f64.abs(vx)
+    }
+    if y > hh {
+        y = hh
+    } else if y < -hh {
+        y = -hh
+    }
+}
+
+priv fn map_join_path(dir: str, name: str) -> str {
+    let out = dir.clone()
+    if !dir.ends_with("/") && !dir.ends_with("\\") {
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn map_spec_cmp(a: MapSpec, b: MapSpec) -> Ordering {
+    let pa = map_pillar_idx(a.pillar)
+    let pb = map_pillar_idx(b.pillar)
+    if pa < pb {
+        return .Less
+    }
+    if pa > pb {
+        return .Greater
+    }
+    if a.micro < b.micro {
+        return .Less
+    }
+    if a.micro > b.micro {
+        return .Greater
+    }
+    if a.id < b.id {
+        .Less
+    } else if a.id > b.id {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn map_load_dir_specs(dir: str) -> Vec<MapSpec> needs { std.sys.Fs } {
+    let out: Vec<MapSpec> = []
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return out
+        }
+    }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.kind == .File && e.name.ends_with(".admap") {
+            let full = map_join_path(dir, e.name)
+            if map_spec_load_file(full) is .Some(spec) {
+                let (ok, _) = map_spec_validate(spec)
+                if ok {
+                    out.push(move spec)
+                }
+            }
+        }
+    }
+    out.sort_by { a, b => map_spec_cmp(a, b) }
+    out
+}

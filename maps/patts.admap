@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=patts
+name=PatTS
+pillar=SWITCHING
+kind=switch
+description=4 linear bots. Fast switch chains.
+duration_s=60
+target_count=4
+target_radius=0.62
+target_collision=0
+wall_w=22.0
+wall_h=9.5
+speed_min=2.4
+speed_max=4.2
+switch_min_s=1.0
+switch_max_s=2.2
+dps=340.0
+motion=linear
+fire_mode=auto_hold
+hp_mode=auto_ttk
+hfov_deg=103.0
+scoring=kills_frac

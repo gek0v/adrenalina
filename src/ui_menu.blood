@@ -51,6 +51,10 @@ pub struct MenuState {
     pub edit_field: i32
     pub edit_buf: str
     pub overlay_mode: i32
+    pub scen_pillar: i32
+    pub scen_micro_only: bool
+    pub scen_page: i32
+    pub scen_slot_click: i32
 }
 
 @derive(Copy)
@@ -67,7 +71,11 @@ pub fn menu_new() -> MenuState {
     MenuState {
         open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false,
         save_toast_ms: 0.0, history_filter: -1, history_diff: -1, history_row_click: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
-        overlay_mode: OVERLAY_NONE
+        overlay_mode: OVERLAY_NONE,
+        scen_pillar: -1,
+        scen_micro_only: false,
+        scen_page: 0,
+        scen_slot_click: -1,
     }
 }
 
@@ -208,10 +216,28 @@ pub fn menu_scenario_card_rect(p: UiRect, idx: i32) -> UiRect {
     let row = (idx / 2).to_f64()
     UiRect {
         x: p.x + 24.0 + col * 364.0,
-        y: p.y + 146.0 + row * 160.0,
+        y: p.y + 174.0 + row * 136.0,
         w: 348.0,
-        h: 148.0,
+        h: 124.0,
     }
+}
+
+pub fn menu_scen_micro_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 444.0, y: p.y + 110.0, w: 96.0, h: 26.0 }
+}
+
+pub fn menu_scen_pillar_rect(p: UiRect, pos: i32) -> UiRect {
+    let bw: f64 = 84.0
+    let gap: f64 = 5.7
+    UiRect { x: p.x + 24.0 + pos.to_f64() * (bw + gap), y: p.y + 142.0, w: bw, h: 24.0 }
+}
+
+pub fn menu_scen_prev_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 444.0, w: 108.0, h: 26.0 }
+}
+
+pub fn menu_scen_next_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 464.0, y: p.y + 444.0, w: 108.0, h: 26.0 }
 }
 
 pub fn menu_difficulty_rect(p: UiRect, idx: i32) -> UiRect {
@@ -474,6 +500,26 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                 m.overlay_mode = OVERLAY_COACH
                 return ACT_OPEN_COACH
             }
+            if rect_hit(menu_scen_micro_rect(p), inp.mx, inp.my) {
+                m.scen_micro_only = !m.scen_micro_only
+                m.scen_page = 0
+                return ACT_NONE
+            }
+            for pp in 0..8 {
+                if rect_hit(menu_scen_pillar_rect(p, pp.to_i32()), inp.mx, inp.my) {
+                    m.scen_pillar = pp.to_i32() - 1
+                    m.scen_page = 0
+                    return ACT_NONE
+                }
+            }
+            if rect_hit(menu_scen_prev_rect(p), inp.mx, inp.my) {
+                if m.scen_page > 0 { m.scen_page -= 1 }
+                return ACT_NONE
+            }
+            if rect_hit(menu_scen_next_rect(p), inp.mx, inp.my) {
+                m.scen_page += 1
+                return ACT_NONE
+            }
             for d in 0..3 {
                 let d_idx = d.to_i32()
                 if rect_hit(menu_difficulty_rect(p, d_idx), inp.mx, inp.my) {
@@ -485,6 +531,7 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
             for i in 0..4 {
                 let idx = i.to_i32()
                 if rect_hit(menu_scenario_card_rect(p, idx), inp.mx, inp.my) {
+                    m.scen_slot_click = idx
                     cfg.scenario_idx = idx
                     m.dirty = true
                     return ACT_SWITCH_SCENARIO

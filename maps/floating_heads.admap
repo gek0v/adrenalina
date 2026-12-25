@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=floating_heads
+name=Floating Heads
+pillar=LINEAR
+kind=dynamic_click
+description=Linear strafes. Head-level timing.
+duration_s=60
+target_count=4
+target_radius=0.40
+target_collision=0
+wall_w=22.0
+wall_h=8.0
+speed_min=2.8
+speed_max=4.6
+switch_min_s=1.6
+switch_max_s=3.0
+dps=0.0
+motion=linear
+fire_mode=one_tap
+hp_mode=one_tap
+hfov_deg=103.0
+scoring=sqrt_acc

@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=voxts
+name=voxTS
+pillar=SWITCHING
+kind=switch
+description=5 wide bots. Sweep & transfer.
+duration_s=60
+target_count=5
+target_radius=0.60
+target_collision=0
+wall_w=30.0
+wall_h=10.0
+speed_min=2.6
+speed_max=4.4
+switch_min_s=1.1
+switch_max_s=2.3
+dps=360.0
+motion=linear
+fire_mode=auto_hold
+hp_mode=auto_ttk
+hfov_deg=110.0
+scoring=kills_frac

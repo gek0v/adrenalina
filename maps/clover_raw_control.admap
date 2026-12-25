@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=clover_raw_control
+name=cloverRawControl
+pillar=REACTIVITY
+kind=tracking
+description=3D raw control. Read & react.
+duration_s=60
+target_count=1
+target_radius=0.48
+target_collision=0
+wall_w=22.0
+wall_h=11.0
+speed_min=4.5
+speed_max=7.2
+switch_min_s=0.55
+switch_max_s=1.25
+dps=0.0
+motion=arc_3d
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+scoring=ticks_pct

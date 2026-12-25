@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=close_long_strafes
+name=Close Long Strafes
+pillar=REACTIVITY
+kind=tracking
+description=Long fast strafes. Stay locked.
+duration_s=60
+target_count=1
+target_radius=0.58
+target_collision=0
+wall_w=24.0
+wall_h=10.0
+speed_min=5.8
+speed_max=8.6
+switch_min_s=0.9
+switch_max_s=1.8
+dps=0.0
+motion=strafe_instant
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+scoring=ticks_pct

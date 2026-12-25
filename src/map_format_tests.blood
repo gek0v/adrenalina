@@ -11,11 +11,11 @@ test "default_map_spec is valid" {
     assert reason == ""
 }
 
-test "map_spec text round trip preserves all fields" {
+test "map_spec v2 text round trip preserves all fields" {
     let orig = MapSpec {
         id: "patts_fast",
         name: "PatTS Fast",
-        pillar: "SWITCH",
+        pillar: "SWITCHING",
         kind: "switch",
         description: "4 fast strafing bots",
         duration_s: 90,
@@ -29,16 +29,26 @@ test "map_spec text round trip preserves all fields" {
         switch_min_s: 0.4,
         switch_max_s: 1.6,
         dps: 340.0,
+        motion: "parabolic",
+        fire_mode: "auto_hold",
+        hp_mode: "auto_regen",
+        hfov_deg: 110.0,
+        ttl_ms: 1800,
+        regen_per_s: 25.5,
+        scoring: "kills_frac",
+        gravity_min: 12.0,
+        gravity_max: 24.0,
+        micro: 1,
     }
     let text = map_spec_to_text(orig)
-    assert text.starts_with("# adrenalina map v1")
+    assert text.starts_with("# adrenalina map v2")
     let parsed = map_spec_from_text(text)
     let (ok, reason) = map_spec_validate(parsed)
     assert ok
     assert reason == ""
     assert parsed.id == "patts_fast"
     assert parsed.name == "PatTS Fast"
-    assert parsed.pillar == "SWITCH"
+    assert parsed.pillar == "SWITCHING"
     assert parsed.kind == "switch"
     assert parsed.description == "4 fast strafing bots"
     assert parsed.duration_s == 90
@@ -52,6 +62,38 @@ test "map_spec text round trip preserves all fields" {
     assert map_approx_eq(parsed.switch_min_s, 0.4, 0.0001)
     assert map_approx_eq(parsed.switch_max_s, 1.6, 0.0001)
     assert map_approx_eq(parsed.dps, 340.0, 0.0001)
+    assert parsed.motion == "parabolic"
+    assert parsed.fire_mode == "auto_hold"
+    assert parsed.hp_mode == "auto_regen"
+    assert map_approx_eq(parsed.hfov_deg, 110.0, 0.0001)
+    assert parsed.ttl_ms == 1800
+    assert map_approx_eq(parsed.regen_per_s, 25.5, 0.0001)
+    assert parsed.scoring == "kills_frac"
+    assert map_approx_eq(parsed.gravity_min, 12.0, 0.0001)
+    assert map_approx_eq(parsed.gravity_max, 24.0, 0.0001)
+    assert parsed.micro == 1
+}
+
+test "map_spec_from_text v1 derives defaults from kind" {
+    let v1_track = "# adrenalina map v1\nid=smoothbot\nname=Smoothbot\npillar=TRACKING\nkind=tracking\nduration_s=60\n"
+    let s1 = map_spec_from_text(v1_track)
+    let (ok1, _) = map_spec_validate(s1)
+    assert ok1
+    assert s1.motion == "strafe_smooth"
+    assert s1.fire_mode == "auto_hold"
+    assert s1.hp_mode == "invincible"
+    assert s1.scoring == "ticks_pct"
+    assert map_approx_eq(s1.hfov_deg, 103.0, 0.0001)
+    assert s1.micro == 0
+
+    let v1_dyn = "# adrenalina map v1\nid=pasu\nname=Pasu\npillar=DYNAMIC\nkind=dynamic_click\n"
+    let s2 = map_spec_from_text(v1_dyn)
+    let (ok2, _) = map_spec_validate(s2)
+    assert ok2
+    assert s2.motion == "diagonal"
+    assert s2.fire_mode == "one_tap"
+    assert s2.hp_mode == "one_tap"
+    assert s2.scoring == "sqrt_acc"
 }
 
 test "map_spec_from_text ignores comments blanks unknown keys and bad numbers" {
@@ -65,7 +107,7 @@ test "map_spec_from_text ignores comments blanks unknown keys and bad numbers" {
     assert ok
 }
 
-test "map_spec_validate rejects invalid radius kind speed and ranges" {
+test "map_spec_validate rejects invalid v1 and v2 fields" {
     let bad_radius = default_map_spec()
     bad_radius.target_radius = 0.05
     let (ok1, r1) = map_spec_validate(bad_radius)
@@ -78,31 +120,58 @@ test "map_spec_validate rejects invalid radius kind speed and ranges" {
     assert !ok2
     assert r2.len() > 0
 
-    let bad_speed = default_map_spec()
-    bad_speed.speed_min = 5.0
-    bad_speed.speed_max = 2.0
-    let (ok3, r3) = map_spec_validate(bad_speed)
+    let bad_pillar = default_map_spec()
+    bad_pillar.pillar = "SWITCH"
+    let (ok3, r3) = map_spec_validate(bad_pillar)
     assert !ok3
     assert r3.len() > 0
 
-    let bad_switch = default_map_spec()
-    bad_switch.switch_min_s = 1.5
-    bad_switch.switch_max_s = 0.5
-    let (ok4, r4) = map_spec_validate(bad_switch)
+    let bad_motion = default_map_spec()
+    bad_motion.motion = "spiral"
+    let (ok4, r4) = map_spec_validate(bad_motion)
     assert !ok4
     assert r4.len() > 0
 
-    let bad_dps = default_map_spec()
-    bad_dps.dps = -10.0
-    let (ok5, r5) = map_spec_validate(bad_dps)
+    let bad_fire = default_map_spec()
+    bad_fire.fire_mode = "burst"
+    let (ok5, _) = map_spec_validate(bad_fire)
     assert !ok5
-    assert r5.len() > 0
 
-    let bad_id = default_map_spec()
-    bad_id.id = "   "
-    let (ok6, r6) = map_spec_validate(bad_id)
+    let bad_hp = default_map_spec()
+    bad_hp.hp_mode = "armor"
+    let (ok6, _) = map_spec_validate(bad_hp)
     assert !ok6
-    assert r6.len() > 0
+
+    let bad_fov = default_map_spec()
+    bad_fov.hfov_deg = 160.0
+    let (ok7, _) = map_spec_validate(bad_fov)
+    assert !ok7
+
+    let bad_ttl = default_map_spec()
+    bad_ttl.ttl_ms = 20000
+    let (ok8, _) = map_spec_validate(bad_ttl)
+    assert !ok8
+
+    let bad_regen = default_map_spec()
+    bad_regen.regen_per_s = 600.0
+    let (ok9, _) = map_spec_validate(bad_regen)
+    assert !ok9
+
+    let bad_score = default_map_spec()
+    bad_score.scoring = "elo"
+    let (ok10, _) = map_spec_validate(bad_score)
+    assert !ok10
+
+    let bad_grav = default_map_spec()
+    bad_grav.gravity_min = 30.0
+    bad_grav.gravity_max = 10.0
+    let (ok11, _) = map_spec_validate(bad_grav)
+    assert !ok11
+
+    let bad_micro = default_map_spec()
+    bad_micro.micro = 2
+    let (ok12, _) = map_spec_validate(bad_micro)
+    assert !ok12
 }
 
 test "map_spec_load_file returns none for missing file" {

@@ -1,0 +1,25 @@
+# adrenalina map v2
+id=syw
+name=SYW
+pillar=TRACKING
+kind=tracking
+description=Small smooth strafe. Center hold.
+duration_s=60
+target_count=1
+target_radius=0.45
+target_collision=0
+wall_w=14.0
+wall_h=6.5
+speed_min=2.4
+speed_max=4.2
+switch_min_s=1.4
+switch_max_s=2.8
+dps=0.0
+motion=strafe_smooth
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+regen_per_s=0.0
+scoring=ticks_pct
+gravity_min=0.0
+gravity_max=0.0

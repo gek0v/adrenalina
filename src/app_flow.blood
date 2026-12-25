@@ -1,0 +1,70 @@
+namespace adrenalina
+
+pub fn reset_active_scenario(
+    cfg: AppConfig,
+    mut scen: StaticScenario,
+    mut dyn_scen: DynamicScenario,
+    now_ns: u64
+) needs { AdTelem } {
+    static_set_difficulty(mut scen, cfg.difficulty)
+    dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
+    if cfg.scenario_idx == SCENARIO_STATIC {
+        static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
+    } else {
+        dyn_reset(mut dyn_scen, cfg.scenario_idx, cfg.round_duration_s, cfg.target_radius, now_ns)
+    }
+    AdTelem.reset()
+}
+
+pub fn render_scene_frame(
+    cfg: AppConfig,
+    scen: StaticScenario,
+    dyn_scen: DynamicScenario,
+    mr: MapRuntime,
+    round_phase: i32,
+    aspect: f64
+) needs { AdHost } {
+    let sky = bg_sky_rgb(cfg.bg_theme_idx)
+    let wall = bg_wall_rgb(cfg.bg_theme_idx)
+    let grid = bg_grid_rgb(cfg.bg_theme_idx)
+    let vfov = if mr.active { hfov_to_vfov_deg(mr.spec.hfov_deg, aspect) } else { config_vfov_deg(cfg, aspect) }
+    let cam_yaw = if mr.active { mr.cam_yaw_deg } else if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_yaw_deg } else { dyn_scen.cam_yaw_deg }
+    let cam_pitch = if mr.active { mr.cam_pitch_deg } else if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_pitch_deg } else { dyn_scen.cam_pitch_deg }
+    let ww = if mr.active { mr.spec.wall_w } else { WALL_WIDTH }
+    let wh = if mr.active { mr.spec.wall_h } else { WALL_HEIGHT }
+
+    AdHost.begin_frame(
+        sky.r.to_f32(), sky.g.to_f32(), sky.b.to_f32(),
+        wall.r.to_f32(), wall.g.to_f32(), wall.b.to_f32(),
+        grid.r.to_f32(), grid.g.to_f32(), grid.b.to_f32(),
+        cam_yaw.to_f32(), cam_pitch.to_f32(), vfov.to_f32(),
+        WALL_DIST.to_f32(), ww.to_f32(), wh.to_f32(),
+        cfg.grid_mode
+    )
+
+    let tc = target_color_rgb(cfg.target_color_idx)
+    if round_phase == PHASE_PLAYING {
+        if mr.active {
+            extras_render_mr_spheres(mr, tc)
+        } else if cfg.scenario_idx == SCENARIO_STATIC {
+            for i in 0..scen.targets.len() {
+                let t = scen.targets[i]
+                if t.active {
+                    AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), tc.r.to_f32(), tc.g.to_f32(), tc.b.to_f32(), t.hit_flash.to_f32())
+                }
+            }
+        } else {
+            for i in 0..dyn_scen.bots.len() {
+                let b = dyn_scen.bots[i]
+                let t = dyn_bot_to_target(b)
+                if t.active {
+                    let sr: f32 = if b.on_target { 0.20 } else { tc.r.to_f32() }
+                    let sg: f32 = if b.on_target { 1.00 } else { tc.g.to_f32() }
+                    let sb: f32 = if b.on_target { 0.45 } else { tc.b.to_f32() }
+                    let fl: f32 = if b.on_target { std.f64.max(t.hit_flash, 0.24).to_f32() } else { t.hit_flash.to_f32() }
+                    AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), sr, sg, sb, fl)
+                }
+            }
+        }
+    }
+}

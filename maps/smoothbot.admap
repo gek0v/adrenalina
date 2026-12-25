@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=smoothbot
+name=Smoothbot
+pillar=TRACKING
+kind=tracking
+description=Wide smooth strafes. Match speed.
+duration_s=60
+target_count=1
+target_radius=0.60
+target_collision=0
+wall_w=26.0
+wall_h=10.5
+speed_min=4.2
+speed_max=6.8
+switch_min_s=1.8
+switch_max_s=3.5
+dps=0.0
+motion=strafe_smooth
+fire_mode=auto_hold
+hp_mode=invincible
+hfov_deg=103.0
+scoring=ticks_pct

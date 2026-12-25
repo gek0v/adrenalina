@@ -1,0 +1,25 @@
+# adrenalina map v2
+id=kints
+name=KinTS
+pillar=SWITCHING
+kind=switch
+description=3D arc switching at 300 DPS.
+duration_s=60
+target_count=4
+target_radius=0.52
+target_collision=0
+wall_w=24.0
+wall_h=11.0
+speed_min=3.5
+speed_max=6.0
+switch_min_s=0.8
+switch_max_s=1.6
+dps=300.0
+motion=arc_3d
+fire_mode=auto_hold
+hp_mode=auto_ttk
+hfov_deg=103.0
+regen_per_s=0.0
+scoring=kills_frac
+gravity_min=0.0
+gravity_max=0.0

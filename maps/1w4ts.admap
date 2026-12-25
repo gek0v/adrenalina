@@ -1,0 +1,22 @@
+# adrenalina map v2
+id=1w4ts
+name=1w4ts
+pillar=CLICKING
+kind=static
+description=4 small dots. Smooth roadmapping.
+duration_s=60
+target_count=4
+target_radius=0.36
+target_collision=0
+wall_w=20.0
+wall_h=10.0
+speed_min=0.0
+speed_max=0.0
+switch_min_s=0.0
+switch_max_s=0.0
+dps=0.0
+motion=static
+fire_mode=one_tap
+hp_mode=one_tap
+hfov_deg=103.0
+scoring=sqrt_acc

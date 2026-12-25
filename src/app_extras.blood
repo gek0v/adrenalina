@@ -431,3 +431,150 @@ pub fn extras_record_tracking_frame(mut ex: OverlayExtras, dyn_scen: DynamicScen
     rp_record_reactive_sample(mut ex.rp, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, tgt_p.yaw, is_trk)
     ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if dyn_scen.was_on_target { 4 } else { 0 })
 }
+
+pub fn extras_activate_catalog_slot(mut menu: MenuState, mut cfg: AppConfig, catalog: [MapSpec], mut mr: MapRuntime, now_ns: u64) {
+    let idxs = mr_catalog_filter(catalog, menu.scen_pillar, menu.scen_micro_only)
+    if idxs.len() == 0 {
+        menu.scen_slot_click = -1
+        return
+    }
+    let total = idxs.len().to_i32()
+    let pages = (total + 3) / 4
+    let page = if menu.scen_page < 0 { 0 } else if menu.scen_page >= pages { pages - 1 } else { menu.scen_page }
+    menu.scen_page = page
+    let slot = if menu.scen_slot_click >= 0 { menu.scen_slot_click } else { 0 }
+    let pick = std.num.min(total - 1, page * 4 + slot)
+    let cat_i = idxs[pick.to_u64()]
+    let spec = catalog[cat_i.to_u64()]
+    mr.active = true
+    mr.catalog_idx = cat_i
+    mr_reset(mut mr, spec, cfg.difficulty, now_ns)
+    cfg.scenario_idx = mr_pillar_to_scenario_idx(spec.pillar)
+    menu.scen_slot_click = -1
+}
+
+pub fn extras_cycle_catalog(mut cfg: AppConfig, catalog: [MapSpec], mut mr: MapRuntime, now_ns: u64) {
+    if catalog.len() == 0 {
+        cfg.scenario_idx = (cfg.scenario_idx + 1) % SCENARIO_COUNT
+        return
+    }
+    let nxt = if mr.active { (mr.catalog_idx + 1) % catalog.len().to_i32() } else { 0 }
+    let spec = catalog[nxt.to_u64()]
+    mr.active = true
+    mr.catalog_idx = nxt
+    mr_reset(mut mr, spec, cfg.difficulty, now_ns)
+    cfg.scenario_idx = mr_pillar_to_scenario_idx(spec.pillar)
+}
+
+pub fn extras_flush_mr_round(mut cfg: AppConfig, mut menu: MenuState, mr: MapRuntime, aspect: f64) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
+    let is_trk = mr.spec.kind == "tracking"
+    let sum = AdTelemSummary {
+        scenario_idx: mr_pillar_to_scenario_idx(mr.spec.pillar),
+        game_idx: cfg.game_idx,
+        dpi: cfg.dpi.to_f32(),
+        sens: cfg.sens.to_f32(),
+        cm_per_360: config_cm_per_360(cfg).to_f32(),
+        vfov_deg: config_vfov_deg(cfg, aspect).to_f32(),
+        duration_s: mr.spec.duration_s,
+        score: mr.score,
+        hits: if is_trk { 0 } else if mr.spec.kind == "switch" { mr.kills } else { mr.hits },
+        misses: if is_trk || mr.spec.kind == "switch" { 0 } else { mr.misses },
+        acc_or_tot_pct: (if is_trk { mr_tot_pct(mr) } else { mr_accuracy_pct(mr) }).to_f32(),
+        rmse_or_over_deg: (if is_trk { mr_rmse_deg(mr) } else { mr.avg_overshoot_deg }).to_f32(),
+        avg_ttk_ms: mr.avg_ttk_ms.to_f32(),
+        kpm: mr_kpm(mr).to_f32(),
+        difficulty: cfg.difficulty,
+    }
+    let _rc = AdTelem.flush_session(sum)
+    if config_set_best_for(mut cfg, sum.scenario_idx, mr.score) {
+        save_cfg(mut menu, cfg)
+    }
+    AdTelem.last_saved_id()
+}
+
+pub fn extras_mr_raw_event(mut mr: MapRuntime, mut ex: OverlayExtras, mut rk: RoundKinematics, mut flick_path: Vec<AngPos>, mut flick_times: Vec<u64>, mut flick_start_ns: u64, raw_ev: AdRawEvent, dyaw: f64, dpitch: f64, ev_lmb_edge: bool, ev_flag: u32) needs { AdTelem, AdAudio } {
+    mr_apply_look(mut mr, dyaw, -dpitch)
+    if !mr.running || mr.finished { return }
+    let tgt_p = mr_primary_target_ang(mr)
+    if mr.spec.fire_mode == "one_tap" {
+        if flick_path.len() < 256 {
+            flick_path.push(AngPos { yaw: mr.cam_yaw_deg, pitch: mr.cam_pitch_deg })
+            flick_times.push(raw_ev.t_ns)
+        }
+        let sflag: u32 = if ev_lmb_edge { ev_flag | 2 } else { ev_flag }
+        if ev_lmb_edge {
+            extras_update_cam_speed(mut ex, mr.cam_yaw_deg, mr.cam_pitch_deg, raw_ev.t_ns)
+            let fb = mr_fire_one_tap(mut mr, raw_ev.t_ns)
+            let sparc: f64 = 0.0
+            if fb.hit {
+                AdAudio.play_hit()
+                sparc = extras_record_flick_kinematics(mut ex, mut rk, flick_path, flick_times, flick_start_ns, raw_ev.t_ns)
+                flick_path.clear()
+                flick_times.clear()
+                flick_start_ns = raw_ev.t_ns
+            } else {
+                AdAudio.play_miss()
+            }
+            let rt_s = ex.round_elapsed_ms - ex.shot_start_ms
+            rp_record_shot(mut ex.rp, ex.round_elapsed_ms, tgt_p.yaw - ex.last_shot_yaw, tgt_p.pitch - ex.last_shot_pitch, rt_s, fb.along_deg, fb.along_deg, fb.cross_deg, ex.last_cam_speed_deg_s, sparc, fb.hit)
+            ex.shot_start_ms = ex.round_elapsed_ms
+            ex.last_shot_yaw = mr.cam_yaw_deg
+            ex.last_shot_pitch = mr.cam_pitch_deg
+            AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, mr.cam_yaw_deg.to_f32(), mr.cam_pitch_deg.to_f32(), tgt_p.yaw.to_f32(), tgt_p.pitch.to_f32(), if fb.hit { sflag | 4 } else { sflag })
+        } else {
+            AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, mr.cam_yaw_deg.to_f32(), mr.cam_pitch_deg.to_f32(), tgt_p.yaw.to_f32(), tgt_p.pitch.to_f32(), sflag)
+        }
+    } else {
+        AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, mr.cam_yaw_deg.to_f32(), mr.cam_pitch_deg.to_f32(), tgt_p.yaw.to_f32(), tgt_p.pitch.to_f32(), if mr.was_on_target { ev_flag | 4 } else { ev_flag })
+    }
+}
+
+pub fn extras_mr_record_frame(mut ex: OverlayExtras, mr: MapRuntime, dt_ms_f: f64, firing: bool) {
+    let tgt_p = mr_primary_target_ang(mr)
+    let on_t = mr_is_on_target(mr)
+    if mr.spec.fire_mode == "one_tap" {
+        rp_record_hover(mut ex.rp, ex.round_elapsed_ms, on_t)
+    } else {
+        let err_d = std.f64.hypot(mr.cam_yaw_deg - tgt_p.yaw, mr.cam_pitch_deg - tgt_p.pitch)
+        let dps = if firing && on_t { if mr.spec.dps > 0.0 { mr.spec.dps } else { 340.0 } } else { 0.0 }
+        rp_record_tracking_tick(mut ex.rp, on_t, err_d, 1.8, mr.cam_yaw_deg - tgt_p.yaw, dt_ms_f, dps)
+        rp_record_reactive_sample(mut ex.rp, ex.round_elapsed_ms, mr.cam_yaw_deg, tgt_p.yaw, mr.spec.kind == "tracking")
+    }
+    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, mr.cam_yaw_deg, mr.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if on_t { 4 } else { 0 })
+}
+
+pub fn extras_mr_step_frame(mut mr: MapRuntime, mut ex: OverlayExtras, dt_ns: u64, dt_ms_f: f64, lmb_down: bool, focused: bool, mut shot_sfx_cd_ns: u64, now_ns: u64) needs { AdAudio } {
+    let mf = lmb_down && focused
+    let mev = mr_step(mut mr, dt_ns, mf, now_ns)
+    extras_mr_record_frame(mut ex, mr, dt_ms_f, mf)
+    if mf && mr.spec.fire_mode != "one_tap" {
+        if shot_sfx_cd_ns <= dt_ns {
+            shot_sfx_cd_ns = 75000000
+            if mr_is_on_target(mr) {
+                AdAudio.play_track_hit()
+            } else {
+                AdAudio.play_shot()
+            }
+        } else {
+            shot_sfx_cd_ns -= dt_ns
+        }
+    } else if !mf {
+        shot_sfx_cd_ns = 0
+    }
+    if mev {
+        AdAudio.play_kill()
+    }
+}
+
+pub fn extras_render_mr_spheres(mr: MapRuntime, tc: Rgb) needs { AdHost } {
+    for i in 0..mr.bots.len() {
+        let b = mr.bots[i]
+        if b.active {
+            let sr: f32 = if b.on_target { 0.20 } else { tc.r.to_f32() }
+            let sg: f32 = if b.on_target { 1.00 } else { tc.g.to_f32() }
+            let sb: f32 = if b.on_target { 0.45 } else { tc.b.to_f32() }
+            let fl: f32 = if b.on_target { std.f64.max(b.hit_flash, 0.24).to_f32() } else { b.hit_flash.to_f32() }
+            AdHost.draw_sphere(b.x.to_f32(), b.y.to_f32(), b.z.to_f32(), b.radius.to_f32(), sr, sg, sb, fl)
+        }
+    }
+}
