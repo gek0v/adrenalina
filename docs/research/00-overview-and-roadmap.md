@@ -100,6 +100,11 @@ flowchart LR
 - **Paridad en los 4 pilares:** *Static Micro* (`1w6ts Micro`), *Smooth Micro* (micro-tracking de dedos/muñeca), *Reactive Micro* (reversas cortas de baja amplitud) y *Switch Micro* (cluster cerrado de cambios `<5°`).
 - **Alineación con telemetría:** atacar directamente el cuello de botella `micro <5°` detectado en `RESULTS+` con rankings y ratings independientes.
 
+### Fase 13 (Backlog Futuro) — Eficiencia de Pathing y Selección Óptima de Objetivo
+- **Selección óptima (`0 | 1`):** en el instante inicial de cada flick (escenarios multi-blanco como `1w6ts` y `PatTS`), registrar `optimal_choice = (elegido == más_cercano)` y `choice_waste_deg = dist_elegido - dist_más_cercano`.
+- **Desviación frente a la línea recta ideal:** calcular `rms_perp_dev_deg`, `max_perp_dev_deg`, `path_excess_deg = path_real - dist_recta` y `optimal_ratio = path_real / dist_más_cercano` (`1.00` = elección y trazo perfectos).
+- **Visualización en Replay (`AIM vs TARGET`):** dibujar la línea recta óptima al blanco elegido (y referencia tenue al blanco más cercano cuando `optimal_choice == 0`) junto a la trayectoria real para detectar arcos y saltos innecesarios.
+
 ---
 
 ## Alcance Explícitamente Excluido (por Decisión de Producto)
