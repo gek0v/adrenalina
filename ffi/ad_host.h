@@ -45,6 +45,9 @@ int32_t ad_host_width(void);
 int32_t ad_host_height(void);
 int32_t ad_host_is_focused(void);
 void ad_host_set_cursor_locked(int32_t locked);
+int32_t ad_host_is_fullscreen(void);
+void ad_host_set_fullscreen(int32_t fullscreen);
+void ad_host_wait_frame_cap(int32_t fps_cap);
 void ad_host_log(int32_t level, const uint8_t* ptr, uint64_t len); // 0=INFO, 1=WARN, 2=ERROR, 3=PERF
 
 // Input queues (safe for 1k-8kHz via GetRawInputBuffer)

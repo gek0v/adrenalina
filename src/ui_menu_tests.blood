@@ -74,3 +74,24 @@ test "format_fixed formats decimals cleanly" {
     assert format_fixed(-1.25, 2) == "-1.25"
     assert format_fixed(800.0, 0) == "800"
 }
+
+test "tab2 toggles fullscreen and fps cap presets" {
+    let m = menu_new()
+    m.open = true
+    m.tab = 2
+    let cfg = default_config()
+    let p = menu_panel_rect(1280.0, 720.0)
+
+    // Click FULLSCR button (idx 1 at p.x + 634, p.y + 150)
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 650.0, my: p.y + 165.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.fullscreen == 1
+    assert m.dirty
+
+    // Click 240 FPS cap preset (idx 2 at p.x + 206 + 2*89, p.y + 196)
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 206.0 + 2.0 * 89.0 + 20.0, my: p.y + 208.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.fps_cap == 240
+
+    // Click UNLIM (idx 0)
+    let _a3 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 220.0, my: p.y + 208.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.fps_cap == 0
+}

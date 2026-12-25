@@ -26,8 +26,26 @@ pub struct AppConfig {
     pub crosshair_outline: i32
     pub vsync: i32
     pub show_fps: i32
+    pub fullscreen: i32
+    pub fps_cap: i32
     pub round_duration_s: i32
     pub best_score: i32
+}
+
+fn snap_fps_cap(cap: i32) -> i32 {
+    if cap <= 0 {
+        0
+    } else if cap < 155 {
+        144
+    } else if cap < 270 {
+        240
+    } else if cap < 330 {
+        300
+    } else if cap < 430 {
+        360
+    } else {
+        500
+    }
 }
 
 fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
@@ -78,6 +96,8 @@ pub fn default_config() -> AppConfig {
         crosshair_outline: 1,
         vsync: 0,
         show_fps: 1,
+        fullscreen: 0,
+        fps_cap: 0,
         round_duration_s: 60,
         best_score: 0,
     }
@@ -106,6 +126,8 @@ pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
         crosshair_outline: cfg.crosshair_outline,
         vsync: cfg.vsync,
         show_fps: cfg.show_fps,
+        fullscreen: cfg.fullscreen,
+        fps_cap: cfg.fps_cap,
         round_duration_s: cfg.round_duration_s,
         best_score: cfg.best_score,
     }
@@ -131,6 +153,8 @@ pub fn config_clamp(cfg: AppConfig) -> AppConfig {
         crosshair_outline: clamp_i32(cfg.crosshair_outline, 0, 1),
         vsync: clamp_i32(cfg.vsync, 0, 1),
         show_fps: clamp_i32(cfg.show_fps, 0, 1),
+        fullscreen: clamp_i32(cfg.fullscreen, 0, 1),
+        fps_cap: snap_fps_cap(cfg.fps_cap),
         round_duration_s: snap_round_duration(cfg.round_duration_s),
         best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
     }
@@ -181,6 +205,8 @@ pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> A
         crosshair_outline: safe.crosshair_outline,
         vsync: safe.vsync,
         show_fps: safe.show_fps,
+        fullscreen: safe.fullscreen,
+        fps_cap: safe.fps_cap,
         round_duration_s: safe.round_duration_s,
         best_score: safe.best_score,
     })
@@ -314,6 +340,8 @@ pub fn config_to_text(cfg: AppConfig) -> str {
     out.push("crosshair_outline=${c.crosshair_outline}\n")
     out.push("vsync=${c.vsync}\n")
     out.push("show_fps=${c.show_fps}\n")
+    out.push("fullscreen=${c.fullscreen}\n")
+    out.push("fps_cap=${c.fps_cap}\n")
     out.push("round_duration_s=${c.round_duration_s}\n")
     out.push("best_score=${c.best_score}\n")
     out
@@ -372,6 +400,10 @@ fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
         c.vsync = parse_i32_or(val, c.vsync)
     } else if key == "show_fps" {
         c.show_fps = parse_i32_or(val, c.show_fps)
+    } else if key == "fullscreen" {
+        c.fullscreen = parse_i32_or(val, c.fullscreen)
+    } else if key == "fps_cap" {
+        c.fps_cap = parse_i32_or(val, c.fps_cap)
     } else if key == "round_duration_s" {
         c.round_duration_s = parse_i32_or(val, c.round_duration_s)
     } else if key == "best_score" {

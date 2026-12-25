@@ -395,10 +395,21 @@ fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
     }
 }
 
+fn fps_cap_from_idx(idx: i32) -> i32 {
+    match idx {
+        0 => 0
+        1 => 144
+        2 => 240
+        3 => 300
+        4 => 360
+        _ => 500
+    }
+}
+
 fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) -> i32 {
     for i in 0..4 {
         let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 55.0, y: p.y + 158.0, w: 51.0, h: 32.0 }
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 52.0, y: p.y + 150.0, w: 48.0, h: 30.0 }
         if rect_hit(r, mx, my) {
             cfg.round_duration_s = round_duration_from_idx(idx)
             m.dirty = true
@@ -407,7 +418,7 @@ fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
     }
     for i in 0..2 {
         let idx = i.to_i32()
-        let r = UiRect { x: p.x + 266.0 + idx.to_f64() * 112.0, y: p.y + 158.0, w: 106.0, h: 32.0 }
+        let r = UiRect { x: p.x + 248.0 + idx.to_f64() * 64.0, y: p.y + 150.0, w: 60.0, h: 30.0 }
         if rect_hit(r, mx, my) {
             cfg.vsync = idx
             m.dirty = true
@@ -416,9 +427,27 @@ fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
     }
     for i in 0..2 {
         let idx = i.to_i32()
-        let r = UiRect { x: p.x + 508.0 + idx.to_f64() * 112.0, y: p.y + 158.0, w: 106.0, h: 32.0 }
+        let r = UiRect { x: p.x + 392.0 + idx.to_f64() * 60.0, y: p.y + 150.0, w: 56.0, h: 30.0 }
         if rect_hit(r, mx, my) {
             cfg.show_fps = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..2 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 528.0 + idx.to_f64() * 106.0, y: p.y + 150.0, w: 102.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.fullscreen = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 206.0 + idx.to_f64() * 89.0, y: p.y + 196.0, w: 83.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.fps_cap = fps_cap_from_idx(idx)
             m.dirty = true
             return ACT_NONE
         }

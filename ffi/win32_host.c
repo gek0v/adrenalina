@@ -411,6 +411,9 @@ int32_t ad_host_raw_overflows(void) { return (int32_t)g_raw_overflows; }
 uint32_t ad_host_input_error_count(void) { return g_input_errors; }
 uint32_t ad_host_gpu_error_count(void) { return ad_d3d_error_count(); }
 int32_t ad_host_tearing_supported(void) { return ad_d3d_tearing(); }
+HWND ad_internal_hwnd(void) { return g_hwnd; }
+void ad_internal_reapply_cursor_lock(void) { ad_apply_cursor_lock(); }
+uint64_t ad_internal_qpc_ns(void) { return ad_qpc_now_ns(); }
 
 void ad_host_set_cursor_locked(int32_t locked) {
     int32_t want = locked ? 1 : 0;

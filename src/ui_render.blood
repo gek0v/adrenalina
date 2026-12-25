@@ -103,7 +103,7 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh
 
     if !menu_open {
         // Bottom hint strip
-        let hint = "ESC: SETTINGS   R: RESTART   F1: HUD   F2: SAVE"
+        let hint = "ESC: SETTINGS   R: RESTART   F1: HUD   F2: SAVE   F11: FULL"
         let hw = hint.len().to_f64() * 8.0 * 1.0 + 28.0
         let hx = (sw - hw) * 0.5
         AdHost.draw_rect(hx.to_f32(), (sh - 34.0).to_f32(), hw.to_f32(), 22.0, 0.04, 0.06, 0.09, 0.62)
@@ -337,7 +337,7 @@ fn draw_tab1(cfg: AppConfig, p: UiRect) needs { AdHost } {
 }
 
 fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
-    draw_label(p.x + 24.0, p.y + 132.0, "ROUND DURATION", 0.60, 0.72, 0.85)
+    draw_label(p.x + 24.0, p.y + 128.0, "ROUND DURATION", 0.60, 0.72, 0.85)
     for i in 0..4 {
         let dur: i32 = match i {
             0 => 30
@@ -345,28 +345,47 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
             2 => 90
             _ => 120
         }
-        draw_button(p.x + 24.0 + i.to_f64() * 55.0, p.y + 158.0, 51.0, 32.0, "${dur}s", cfg.round_duration_s == dur, false, false)
+        draw_button(p.x + 24.0 + i.to_f64() * 52.0, p.y + 150.0, 48.0, 30.0, "${dur}s", cfg.round_duration_s == dur, false, false)
     }
-    draw_label(p.x + 266.0, p.y + 132.0, "VSYNC / DXGI", 0.60, 0.72, 0.85)
-    draw_button(p.x + 266.0, p.y + 158.0, 106.0, 32.0, "OFF (FAST)", cfg.vsync == 0, false, false)
-    draw_button(p.x + 378.0, p.y + 158.0, 106.0, 32.0, "ON", cfg.vsync != 0, false, false)
-    draw_label(p.x + 508.0, p.y + 132.0, "PERF OVERLAY (F1)", 0.60, 0.72, 0.85)
-    draw_button(p.x + 508.0, p.y + 158.0, 106.0, 32.0, "OFF", cfg.show_fps == 0, false, false)
-    draw_button(p.x + 620.0, p.y + 158.0, 106.0, 32.0, "ON", cfg.show_fps != 0, false, false)
+    draw_label(p.x + 248.0, p.y + 128.0, "VSYNC", 0.60, 0.72, 0.85)
+    draw_button(p.x + 248.0, p.y + 150.0, 60.0, 30.0, "OFF", cfg.vsync == 0, false, false)
+    draw_button(p.x + 312.0, p.y + 150.0, 60.0, 30.0, "ON", cfg.vsync != 0, false, false)
+    draw_label(p.x + 392.0, p.y + 128.0, "HUD (F1)", 0.60, 0.72, 0.85)
+    draw_button(p.x + 392.0, p.y + 150.0, 56.0, 30.0, "OFF", cfg.show_fps == 0, false, false)
+    draw_button(p.x + 452.0, p.y + 150.0, 56.0, 30.0, "ON", cfg.show_fps != 0, false, false)
+    draw_label(p.x + 528.0, p.y + 128.0, "DISPLAY (F11)", 0.60, 0.72, 0.85)
+    draw_button(p.x + 528.0, p.y + 150.0, 102.0, 30.0, "WINDOW", cfg.fullscreen == 0, false, false)
+    draw_button(p.x + 634.0, p.y + 150.0, 102.0, 30.0, "FULLSCR", cfg.fullscreen != 0, false, false)
+
+    // Low-latency FPS limiter row (hybrid Sleep + QPC spin before raw input polling)
+    draw_label(p.x + 24.0, p.y + 204.0, "FPS CAP (NO-LAG):", 0.60, 0.72, 0.85)
+    for i in 0..6 {
+        let cap_v: i32 = match i {
+            0 => 0
+            1 => 144
+            2 => 240
+            3 => 300
+            4 => 360
+            _ => 500
+        }
+        let lbl = if cap_v == 0 { "UNLIM" } else { "$cap_v" }
+        draw_button(p.x + 206.0 + i.to_f64() * 89.0, p.y + 196.0, 83.0, 28.0, lbl, cfg.fps_cap == cap_v, false, false)
+    }
 
     // Recessed diagnostics box
-    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 214.0).to_f32(), 712.0, 200.0, 0.04, 0.05, 0.08, 0.96)
-    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 214.0).to_f32(), 712.0, 200.0, 1.0, 0.18, 0.28, 0.38, 0.90)
-    draw_label(p.x + 40.0, p.y + 228.0, "RUNTIME DIAGNOSTICS & DEBUG LOG", 0.30, 0.86, 1.0)
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 236.0).to_f32(), 712.0, 184.0, 0.04, 0.05, 0.08, 0.96)
+    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 236.0).to_f32(), 712.0, 184.0, 1.0, 0.18, 0.28, 0.38, 0.90)
+    let cap_note = if cfg.fps_cap == 0 { "UNLIM" } else { "${cfg.fps_cap} Hz (PRE-INPUT QPC)" }
+    draw_label(p.x + 40.0, p.y + 248.0, "DIAGNOSTICS  |  CAP: $cap_note", 0.30, 0.86, 1.0)
 
     let lx = p.x + 40.0
     let rx = p.x + 392.0
-    draw_label(lx, p.y + 258.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 280.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 302.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 324.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 346.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 368.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
+    draw_label(lx, p.y + 274.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 294.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 314.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 334.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 354.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 374.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
 
     let tear_s = if perf.tearing != 0 { "SUPPORTED" } else { "NO" }
     let dbg_s = if perf.debug_layer != 0 { "ACTIVE" } else { "UNAVAILABLE" }
@@ -374,14 +393,14 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     let er: f32 = if err_total > 0 { 1.0 } else { 0.45 }
     let eg: f32 = if err_total > 0 { 0.35 } else { 0.95 }
     let eb: f32 = if err_total > 0 { 0.35 } else { 0.70 }
-    draw_label(rx, p.y + 258.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 280.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 302.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
-    draw_label(rx, p.y + 324.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
-    draw_label(rx, p.y + 346.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
-    draw_label(rx, p.y + 368.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
+    draw_label(rx, p.y + 274.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 294.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 314.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
+    draw_label(rx, p.y + 334.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
+    draw_label(rx, p.y + 354.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
+    draw_label(rx, p.y + 374.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
 
-    host_draw_str((p.x + 40.0).to_f32(), (p.y + 394.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
+    host_draw_str((p.x + 40.0).to_f32(), (p.y + 400.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
 
     draw_button(p.x + 24.0, p.y + 432.0, 346.0, 34.0, "RESET DEFAULTS", false, false, false)
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)

@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         symbols: ["ad_host_*"]
         windows: Link {
-            c_sources: ["ffi/win32_host.c", "ffi/d3d11_render.c"]
+            c_sources: ["ffi/win32_host.c", "ffi/win32_pacing.c", "ffi/d3d11_render.c"]
             include_dirs: ["ffi"]
             libs: ["user32", "kernel32", "d3d11", "dxgi", "d3dcompiler", "gdi32", "winmm"]
         }

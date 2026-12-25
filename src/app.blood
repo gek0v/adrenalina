@@ -7,6 +7,8 @@ const VK_ESCAPE: u32 = 27
 const VK_R: u32 = 82
 const VK_F1: u32 = 112
 const VK_F2: u32 = 113
+const VK_F11: u32 = 122
+const VK_MENU: u32 = 18
 
 fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
     let ok = config_save_file(CONFIG_PATH, cfg)
@@ -25,7 +27,10 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
         return 1
     }
     let cfg = config_load_file(CONFIG_PATH)
-    host_log_str(0, "adrenalina app started (game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)})")
+    if cfg.fullscreen != 0 {
+        AdHost.set_fullscreen(1)
+    }
+    host_log_str(0, "adrenalina app started (game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap})")
 
     let t0_ns = AdHost.qpc_ns()
     let scen = static_new(t0_ns ^ 0x5A17C0DE, cfg.round_duration_s, cfg.target_radius)
@@ -45,8 +50,11 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
     let running = true
     let saved_round_best = false
     let prev_radius = cfg.target_radius
+    let alt_down = false
 
     while running {
+        // Pre-input low-latency frame pacer: wait BEFORE polling raw input so the frame uses the freshest sample.
+        AdHost.wait_frame_cap(cfg.fps_cap)
         if AdHost.poll() == 0 {
             running = false
             break
@@ -59,11 +67,17 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
 
         // Drain keyboard events
         while AdHost.pop_key_event(mut key_ev) != 0 {
-            if key_ev.down != 0 && key_ev.repeat == 0 {
+            if key_ev.vk == VK_MENU {
+                alt_down = key_ev.down != 0
+            } else if key_ev.down != 0 && key_ev.repeat == 0 {
                 if key_ev.vk == VK_ESCAPE || key_ev.vk == VK_TAB {
                     menu.open = !menu.open
                     menu.drag_id = DRAG_NONE
                     AdHost.set_cursor_locked(if menu.open { 0 } else { 1 })
+                } else if key_ev.vk == VK_F11 || (key_ev.vk == VK_RETURN && alt_down) {
+                    cfg.fullscreen = if cfg.fullscreen == 0 { 1 } else { 0 }
+                    AdHost.set_fullscreen(cfg.fullscreen)
+                    menu.dirty = true
                 } else if key_ev.vk == VK_R {
                     static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
                     saved_round_best = false
@@ -142,6 +156,11 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
                 }
                 host_log_str(0, "round finished score=${scen.score} hits=${scen.hits} misses=${scen.misses}")
             }
+        }
+
+        // Sync fullscreen state when toggled from Settings Menu
+        if AdHost.is_fullscreen() != cfg.fullscreen {
+            AdHost.set_fullscreen(cfg.fullscreen)
         }
 
         // Live target radius update

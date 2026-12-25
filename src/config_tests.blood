@@ -40,6 +40,8 @@ test "config text round trip preserves all fields" {
         crosshair_outline: 0,
         vsync: 1,
         show_fps: 0,
+        fullscreen: 1,
+        fps_cap: 360,
         round_duration_s: 90,
         best_score: 4200,
     }
@@ -62,6 +64,8 @@ test "config text round trip preserves all fields" {
     assert loaded.crosshair_outline == orig.crosshair_outline
     assert loaded.vsync == orig.vsync
     assert loaded.show_fps == orig.show_fps
+    assert loaded.fullscreen == orig.fullscreen
+    assert loaded.fps_cap == orig.fps_cap
     assert loaded.round_duration_s == orig.round_duration_s
     assert loaded.best_score == orig.best_score
 }
@@ -96,6 +100,8 @@ test "config_clamp enforces safe bounds including locked game fov" {
         crosshair_outline: 7,
         vsync: -1,
         show_fps: 3,
+        fullscreen: 5,
+        fps_cap: 9999,
         round_duration_s: 15,
         best_score: -10,
     }
@@ -161,4 +167,24 @@ test "palette helpers return valid labels and unit rgb" {
     for j in 0..4 {
         assert crosshair_style_name(j.to_i32()).len() > 0
     }
+}
+
+test "fullscreen and fps_cap persist and snap cleanly" {
+    let cfg = default_config()
+    cfg.fullscreen = 1
+    cfg.fps_cap = 240
+    let text = config_to_text(cfg)
+    assert text.contains("fullscreen=1")
+    assert text.contains("fps_cap=240")
+    let parsed = config_from_text(text)
+    assert parsed.fullscreen == 1
+    assert parsed.fps_cap == 240
+
+    let clamped = config_from_text("fullscreen=9\nfps_cap=250\n")
+    assert clamped.fullscreen == 1
+    assert clamped.fps_cap == 240
+
+    let unlim = config_from_text("fullscreen=-3\nfps_cap=-10\n")
+    assert unlim.fullscreen == 0
+    assert unlim.fps_cap == 0
 }
