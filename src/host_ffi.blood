@@ -118,3 +118,15 @@ pub extern service AdTelem {
     fn flush_session(sum: AdTelemSummary) -> i32 = "ad_telem_flush_session"
     fn last_saved_id() -> i32 = "ad_telem_last_saved_id"
 }
+
+pub extern service AdAudio {
+    fn init() -> i32 = "ad_audio_init"
+    fn shutdown() = "ad_audio_shutdown"
+    fn set_volume(vol: f32) = "ad_audio_set_volume"
+    fn get_volume() -> f32 = "ad_audio_get_volume"
+    fn play_hit() = "ad_audio_play_hit"
+    fn play_miss() = "ad_audio_play_miss"
+    fn play_kill() = "ad_audio_play_kill"
+    fn play_round_done() = "ad_audio_play_round_done"
+    fn error_count() -> i32 = "ad_audio_error_count"
+}

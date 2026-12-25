@@ -46,7 +46,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     // Top-center gameplay stats pill
     let pw: f64 = 468.0
     let ph: f64 = 48.0
@@ -131,7 +131,7 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, per
 
         // End-of-round summary overlay with deterministic coach tip + telemetry badge
         if is_finished {
-            draw_round_summary(cfg, scen, dyn_scen, saved_id, sw, sh)
+            draw_round_summary(cfg, scen, dyn_scen, rk, saved_id, sw, sh)
         }
     }
 }
@@ -362,20 +362,41 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
         draw_button(p.x + 206.0 + i.to_f64() * 89.0, p.y + 196.0, 83.0, 28.0, lbl, cfg.fps_cap == cap_v, false, false)
     }
 
+    // Audio feedback volume row (Win32 waveOut PCM synth, zero deps)
+    draw_label(p.x + 24.0, p.y + 237.0, "AUDIO VOLUME:", 0.60, 0.72, 0.85)
+    for i in 0..5 {
+        let vol_v: f64 = match i {
+            0 => 0.0
+            1 => 0.25
+            2 => 0.50
+            3 => 0.75
+            _ => 1.0
+        }
+        let vlbl = match i {
+            0 => "MUTE"
+            1 => "25%"
+            2 => "50%"
+            3 => "75%"
+            _ => "100%"
+        }
+        let active_v = std.f64.abs(cfg.audio_volume - vol_v) < 0.05
+        draw_button(p.x + 206.0 + i.to_f64() * 107.0, p.y + 230.0, 101.0, 26.0, vlbl, active_v, false, false)
+    }
+
     // Recessed diagnostics box
-    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 236.0).to_f32(), 712.0, 184.0, 0.04, 0.05, 0.08, 0.96)
-    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 236.0).to_f32(), 712.0, 184.0, 1.0, 0.18, 0.28, 0.38, 0.90)
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 266.0).to_f32(), 712.0, 156.0, 0.04, 0.05, 0.08, 0.96)
+    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 266.0).to_f32(), 712.0, 156.0, 1.0, 0.18, 0.28, 0.38, 0.90)
     let cap_note = if cfg.fps_cap == 0 { "UNLIM" } else { "${cfg.fps_cap} Hz (PRE-INPUT QPC)" }
-    draw_label(p.x + 40.0, p.y + 248.0, "DIAGNOSTICS  |  CAP: $cap_note", 0.30, 0.86, 1.0)
+    draw_label(p.x + 40.0, p.y + 275.0, "DIAGNOSTICS  |  CAP: $cap_note", 0.30, 0.86, 1.0)
 
     let lx = p.x + 40.0
     let rx = p.x + 392.0
-    draw_label(lx, p.y + 274.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 294.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 314.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 334.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 354.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 374.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
+    draw_label(lx, p.y + 294.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 311.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 328.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 345.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 362.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 379.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
 
     let tear_s = if perf.tearing != 0 { "SUPPORTED" } else { "NO" }
     let dbg_s = if perf.debug_layer != 0 { "ACTIVE" } else { "UNAVAILABLE" }
@@ -383,12 +404,12 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     let er: f32 = if err_total > 0 { 1.0 } else { 0.45 }
     let eg: f32 = if err_total > 0 { 0.35 } else { 0.95 }
     let eb: f32 = if err_total > 0 { 0.35 } else { 0.70 }
-    draw_label(rx, p.y + 274.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 294.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 314.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
-    draw_label(rx, p.y + 334.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
-    draw_label(rx, p.y + 354.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
-    draw_label(rx, p.y + 374.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
+    draw_label(rx, p.y + 294.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 311.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 328.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
+    draw_label(rx, p.y + 345.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
+    draw_label(rx, p.y + 362.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
+    draw_label(rx, p.y + 379.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
 
     host_draw_str((p.x + 40.0).to_f32(), (p.y + 400.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
 
@@ -396,8 +417,8 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, dyn_scen, perf, saved_id, sw, sh, m.open)
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, dyn_scen, rk, perf, saved_id, sw, sh, m.open)
     if !m.open {
         return
     }

@@ -1,0 +1,204 @@
+namespace adrenalina
+
+fn kin_adv_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn make_min_jerk_speeds(n: u64, peak_deg_s: f64) -> Vec<f64> {
+    // Normalized minimum-jerk bell curve: v(tau) = 30 * tau^2 * (1 - tau)^2, peak = 1.875 at tau = 0.5.
+    let out = Vec.with_capacity<f64>(n)
+    let denom = if n > 1 { (n - 1).to_f64() } else { 1.0 }
+    let scale = peak_deg_s / 1.875
+    for i in 0..n {
+        let tau = i.to_f64() / denom
+        let one_m = 1.0 - tau
+        out.push(scale * 30.0 * tau * tau * one_m * one_m)
+    }
+    out
+}
+
+fn make_jittery_speeds(n: u64, peak_deg_s: f64) -> Vec<f64> {
+    let base = make_min_jerk_speeds(n, peak_deg_s)
+    let out = Vec.with_capacity<f64>(n)
+    let denom = if n > 1 { (n - 1).to_f64() } else { 1.0 }
+    for i in 0..n {
+        let tau = i.to_f64() / denom
+        let ripple = 0.45 * std.f64.sin(tau * std.f64.TAU * 6.0)
+        let v = base[i] * (1.0 + ripple)
+        // Add a late corrective micro-bump
+        let d = (tau - 0.82) / 0.06
+        v += peak_deg_s * 0.40 * std.f64.exp(-d * d)
+        out.push(if v < 0.0 { 0.0 } else { v })
+    }
+    out
+}
+
+test "angular_speeds_from_path computes deg per second and guards non-increasing dt" {
+    let path = [
+        AngPos { yaw: 0.0, pitch: 0.0 },
+        AngPos { yaw: 3.0, pitch: 4.0 },
+        AngPos { yaw: 3.0, pitch: 4.0 },
+        AngPos { yaw: 8.0, pitch: 4.0 },
+        AngPos { yaw: 10.0, pitch: 4.0 },
+    ]
+    let times: Vec<u64> = [0, 100000000, 100000000, 90000000, 190000000]
+    let speeds = angular_speeds_from_path(path, times)
+    assert speeds.len() == 5
+    assert kin_adv_approx_eq(speeds[0], 0.0, 0.0001)
+    assert kin_adv_approx_eq(speeds[1], 50.0, 0.001)
+    // Duplicate and decreasing timestamps yield 0.0 safely
+    assert kin_adv_approx_eq(speeds[2], 0.0, 0.0001)
+    assert kin_adv_approx_eq(speeds[3], 0.0, 0.0001)
+    assert kin_adv_approx_eq(speeds[4], 20.0, 0.001)
+}
+
+test "uniform_resample_speeds interpolates cleanly and guards degenerate inputs" {
+    let empty_s: Vec<f64> = []
+    let empty_t: Vec<u64> = []
+    assert uniform_resample_speeds(empty_s, empty_t, 250.0).len() == 0
+
+    let one_s: Vec<f64> = [42.0]
+    let one_t: Vec<u64> = [1000]
+    let res_one = uniform_resample_speeds(one_s, one_t, 250.0)
+    assert res_one.len() == 1
+    assert kin_adv_approx_eq(res_one[0], 42.0, 0.0001)
+
+    let zero_dur_s: Vec<f64> = [10.0, 20.0]
+    let zero_dur_t: Vec<u64> = [5000000, 5000000]
+    assert uniform_resample_speeds(zero_dur_s, zero_dur_t, 250.0).len() == 0
+
+    let bad_t: Vec<u64> = [10000000, 5000000, 2000000]
+    let bad_s: Vec<f64> = [10.0, 20.0, 30.0]
+    assert uniform_resample_speeds(bad_s, bad_t, 250.0).len() == 0
+
+    // Triangle wave peaking at 100 deg/s at t = 0.02s over 0.04s total, resampled at 250 Hz (4 ms step).
+    let tri_t: Vec<u64> = [0, 20000000, 40000000]
+    let tri_s: Vec<f64> = [0.0, 100.0, 0.0]
+    let res = uniform_resample_speeds(tri_s, tri_t, 250.0)
+    assert res.len() == 11
+    assert kin_adv_approx_eq(res[0], 0.0, 0.001)
+    assert kin_adv_approx_eq(res[5], 100.0, 0.001)
+    assert kin_adv_approx_eq(res[10], 0.0, 0.001)
+    assert kin_adv_approx_eq(res[2], 40.0, 0.5)
+}
+
+test "sparc_default favors smooth minimum-jerk over jittery multi-peak profile" {
+    let smooth = make_min_jerk_speeds(101, 200.0)
+    let jittery = make_jittery_speeds(101, 200.0)
+    let sparc_smooth = sparc_default(smooth, 250.0)
+    let sparc_jittery = sparc_default(jittery, 250.0)
+
+    assert std.f64.is_finite(sparc_smooth)
+    assert std.f64.is_finite(sparc_jittery)
+    assert sparc_smooth < 0.0
+    assert sparc_jittery < 0.0
+    assert sparc_smooth > sparc_jittery
+}
+
+test "log_dimensionless_jerk favors smooth minimum-jerk over jittery multi-peak profile" {
+    let smooth = make_min_jerk_speeds(101, 200.0)
+    let jittery = make_jittery_speeds(101, 200.0)
+    let ldlj_smooth = log_dimensionless_jerk(smooth, 0.004)
+    let ldlj_jittery = log_dimensionless_jerk(jittery, 0.004)
+
+    assert std.f64.is_finite(ldlj_smooth)
+    assert std.f64.is_finite(ldlj_jittery)
+    assert ldlj_smooth < 0.0
+    assert ldlj_jittery < 0.0
+    assert ldlj_smooth > ldlj_jittery
+    // Theoretical minimum-jerk LDLJ is -ln(204.8) ~= -5.32
+    assert kin_adv_approx_eq(ldlj_smooth, -5.322, 0.35)
+}
+
+test "sparc and log_dimensionless_jerk handle edge cases safely" {
+    let empty: Vec<f64> = []
+    let two: Vec<f64> = [10.0, 20.0]
+    let three: Vec<f64> = [0.0, 10.0, 0.0]
+    let zeros: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    assert sparc_default(empty, 250.0) == 0.0
+    assert sparc_default(two, 0.0) == 0.0
+    assert sparc_default(zeros, 250.0) == 0.0
+    assert sparc_from_speeds(three, 250.0, 0.0, 0.05) == 0.0
+
+    assert log_dimensionless_jerk(empty, 0.004) == 0.0
+    assert log_dimensionless_jerk(two, 0.004) == 0.0
+    assert log_dimensionless_jerk(three, 0.004) == 0.0
+    assert log_dimensionless_jerk(zeros, 0.004) == 0.0
+    assert log_dimensionless_jerk(make_min_jerk_speeds(20, 100.0), 0.0) == 0.0
+
+    // Constant non-zero speed has zero jerk integral -> safely returns 0.0 (not Inf/NaN)
+    let flat: Vec<f64> = [50.0, 50.0, 50.0, 50.0, 50.0]
+    assert log_dimensionless_jerk(flat, 0.004) == 0.0
+}
+
+test "analyze_flick_phases separates RT ballistic corrective and confirm phases" {
+    // 10 ms per sample starting at spawn_ns = 0, click_ns = 320 ms.
+    // 0..150 ms: stationary (RT = 150 ms, onset at 160 ms -> 150-160 ms ramp).
+    // 160..220 ms: ballistic burst peaking fast.
+    // 220..240 ms: valley (low speed).
+    // 240..280 ms: corrective micro-bump.
+    // 280..320 ms: hold/confirm pause below 15 deg/s before click.
+    let step_ns: u64 = 10000000
+    let deltas: Vec<f64> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.5, 1.5, 2.5, 2.0, 1.0, 0.3, 0.1, 0.5,
+        0.8, 0.5, 0.2, 0.05, 0.02, 0.0, 0.0, 0.0,
+    ]
+    let path = Vec.with_capacity<AngPos>(deltas.len() + 1)
+    let times = Vec.with_capacity<u64>(deltas.len() + 1)
+    let yaw: f64 = 0.0
+    path.push(AngPos { yaw: yaw, pitch: 0.0 })
+    times.push(0)
+    for i in 0..deltas.len() {
+        yaw += deltas[i]
+        path.push(AngPos { yaw: yaw, pitch: 0.0 })
+        times.push((i + 1) * step_ns)
+    }
+
+    let phases = analyze_flick_phases(path, times, 0, 320000000, 20.0, 15.0)
+    assert std.f64.is_finite(phases.rt_ms)
+    assert std.f64.is_finite(phases.ballistic_ms)
+    assert std.f64.is_finite(phases.corrective_ms)
+    assert std.f64.is_finite(phases.confirm_ms)
+    assert std.f64.is_finite(phases.sparc)
+
+    assert kin_adv_approx_eq(phases.rt_ms, 170.0, 0.1)
+    assert kin_adv_approx_eq(phases.ballistic_ms, 60.0, 0.1)
+    assert kin_adv_approx_eq(phases.corrective_ms, 50.0, 0.1)
+    assert kin_adv_approx_eq(phases.confirm_ms, 40.0, 0.1)
+    assert kin_adv_approx_eq(
+        phases.rt_ms + phases.ballistic_ms + phases.corrective_ms + phases.confirm_ms,
+        320.0,
+        0.1
+    )
+    assert phases.submovement_count == 2
+    assert kin_adv_approx_eq(phases.peak_speed_deg_s, 250.0, 0.5)
+    assert phases.sparc < 0.0
+    assert kin_adv_approx_eq(phases.path_eff, 1.0, 0.001)
+}
+
+test "analyze_flick_phases handles empty and stationary paths safely" {
+    let empty_p: Vec<AngPos> = []
+    let empty_t: Vec<u64> = []
+    let p0 = analyze_flick_phases(empty_p, empty_t, 0, 200000000, 20.0, 15.0)
+    assert kin_adv_approx_eq(p0.rt_ms, 200.0, 0.1)
+    assert p0.ballistic_ms == 0.0
+    assert p0.corrective_ms == 0.0
+    assert p0.confirm_ms == 0.0
+    assert p0.submovement_count == 0
+    assert p0.sparc == 0.0
+
+    let still_p = [
+        AngPos { yaw: 1.0, pitch: 1.0 },
+        AngPos { yaw: 1.0, pitch: 1.0 },
+        AngPos { yaw: 1.0, pitch: 1.0 },
+    ]
+    let still_t: Vec<u64> = [0, 10000000, 20000000]
+    let p1 = analyze_flick_phases(still_p, still_t, 0, 20000000, 20.0, 15.0)
+    assert std.f64.is_finite(p1.sparc)
+    assert p1.sparc == 0.0
+    assert p1.submovement_count == 0
+    assert p1.ballistic_ms == 0.0
+}

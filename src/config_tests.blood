@@ -42,6 +42,7 @@ test "config text round trip preserves all fields" {
         show_fps: 0,
         fullscreen: 1,
         fps_cap: 360,
+        audio_volume: 0.75,
         scenario_idx: 2,
         round_duration_s: 90,
         best_score: 4200,
@@ -70,6 +71,7 @@ test "config text round trip preserves all fields" {
     assert loaded.show_fps == orig.show_fps
     assert loaded.fullscreen == orig.fullscreen
     assert loaded.fps_cap == orig.fps_cap
+    assert cfg_approx_eq(loaded.audio_volume, orig.audio_volume, 0.0001)
     assert loaded.round_duration_s == orig.round_duration_s
     assert loaded.best_score == orig.best_score
 }
@@ -106,6 +108,7 @@ test "config_clamp enforces safe bounds including locked game fov" {
         show_fps: 3,
         fullscreen: 5,
         fps_cap: 9999,
+        audio_volume: 3.5,
         scenario_idx: 9,
         round_duration_s: 15,
         best_score: -10,
@@ -131,6 +134,7 @@ test "config_clamp enforces safe bounds including locked game fov" {
     assert c.crosshair_outline == 1
     assert c.vsync == 0
     assert c.show_fps == 1
+    assert cfg_approx_eq(c.audio_volume, 1.0, 0.0001)
     assert c.round_duration_s == 30
     assert c.best_score == 0
 }
@@ -192,7 +196,8 @@ test "fullscreen and fps_cap persist and snap cleanly" {
     assert clamped.fullscreen == 1
     assert clamped.fps_cap == 240
 
-    let unlim = config_from_text("fullscreen=-3\nfps_cap=-10\n")
+    let unlim = config_from_text("fullscreen=-3\nfps_cap=-10\naudio_volume=-0.5\n")
     assert unlim.fullscreen == 0
     assert unlim.fps_cap == 0
+    assert cfg_approx_eq(unlim.audio_volume, 0.0, 0.0001)
 }

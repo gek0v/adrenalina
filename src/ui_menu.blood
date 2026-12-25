@@ -418,6 +418,16 @@ fn fps_cap_from_idx(idx: i32) -> i32 {
     }
 }
 
+fn audio_vol_from_idx(idx: i32) -> f64 {
+    match idx {
+        0 => 0.0
+        1 => 0.25
+        2 => 0.50
+        3 => 0.75
+        _ => 1.0
+    }
+}
+
 fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) -> i32 {
     for i in 0..4 {
         let idx = i.to_i32()
@@ -460,6 +470,15 @@ fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
         let r = UiRect { x: p.x + 206.0 + idx.to_f64() * 89.0, y: p.y + 196.0, w: 83.0, h: 28.0 }
         if rect_hit(r, mx, my) {
             cfg.fps_cap = fps_cap_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..5 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 206.0 + idx.to_f64() * 107.0, y: p.y + 230.0, w: 101.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.audio_volume = audio_vol_from_idx(idx)
             m.dirty = true
             return ACT_NONE
         }

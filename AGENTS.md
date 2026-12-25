@@ -5,7 +5,7 @@ Short router for this repository (`pstack` + `Blood 0.0.22`). Keep `<= 60` lines
 ## Project Scope
 - **Windows-only** FPS aim trainer built from scratch in **Blood** (`adrenalina`).
 - High-frequency raw mouse telemetry (1k-8kHz), kinematic defect diagnosis, adaptive ML curriculum, and exact `cm/360` cross-game sensitivity conversion.
-- Current phase: **Phase 3 — 4 playable scenarios (`1w6ts`, `Smoothbot`, `Reactive`, `PatTS`) + raw telemetry (`.adraw`/`sessions.csv`) + Settings Menu**.
+- Current phase: **Phase 4 — 4 scenarios (`1w6ts`, `Smoothbot`, `Reactive`, `PatTS`) + `waveOut` PCM audio + SPARC/LDLJ kinematics + `.adraw` telemetry + Python ML coach (`ml/`)**.
 
 ## Key Documents
 - Overview & roadmap: `docs/research/00-overview-and-roadmap.md`
@@ -31,7 +31,7 @@ Short router for this repository (`pstack` + `Blood 0.0.22`). Keep `<= 60` lines
 - Use Blood `v0.0.22` syntax (`pub`/`priv`, `//` comments only, no trailing `;`, sibling `*_tests.blood`).
 
 ## Ownership Lanes
-- `src/` — Blood core (`sensitivity`, `kinematics`, scenarios, `main`).
-- `ffi/` — Thin Win32 C shim (`GetRawInputBuffer`, `QPC`, D3D11/DXGI flip-model; Phase 2).
-- `ml/` — Offline ML training scripts & ONNX export (future).
+- `src/` — Blood core (`sensitivity`, `kinematics`, `kinematics_adv`, scenarios, `main`).
+- `ffi/` — Thin Win32 C shim (`GetRawInputBuffer`, `QPC`, D3D11 flip-model, `win32_audio`, `win32_telemetry`).
+- `ml/` — Offline Python stdlib ML pipeline (`adraw_reader`, `features`, `coach_ml`).
 - `docs/` — Technical specs & research briefs.

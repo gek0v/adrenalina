@@ -81,7 +81,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         std.sys.Stdio.write_out(banner())?
         return 0
     }
-    provide { AdHost, AdTelem } {
+    provide { AdHost, AdTelem, AdAudio } {
         run_app(start_menu, start_tab)
     }
 }

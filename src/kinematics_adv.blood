@@ -1,0 +1,522 @@
+namespace adrenalina
+
+// Advanced kinematic analysis for adrenalina:
+// - Angular speed extraction & uniform resampling
+// - SPARC (Spectral Arc Length, Balasubramanian et al. 2012/2015)
+// - Log Dimensionless Jerk (Hogan & Sternad 2009 / Balasubramanian et al. 2015)
+// - Submovement / flick phase segmentation
+
+pub const DEFAULT_SPARC_FC_HZ: f64 = 10.0
+pub const DEFAULT_SPARC_AMP_TH: f64 = 0.05
+pub const DEFAULT_RESAMPLE_HZ: f64 = 250.0
+
+priv const NS_PER_SEC: f64 = 1000000000.0
+priv const NS_PER_MS: f64 = 1000000.0
+priv const EPS: f64 = 0.000000000001
+priv const MAX_RESAMPLE_SAMPLES: u64 = 1000000
+priv const MAX_ADAPTIVE_NFFT: u64 = 65536
+
+/// Phase-decomposed metrics for a single discrete flick trial.
+/// For monotonic timestamps inside `[spawn_ns, click_ns]`, the four durations sum to total TTK.
+@derive(Copy)
+pub struct FlickPhases {
+    pub rt_ms: f64
+    pub ballistic_ms: f64
+    pub corrective_ms: f64
+    pub confirm_ms: f64
+    pub submovement_count: u64
+    pub peak_speed_deg_s: f64
+    pub sparc: f64
+    pub path_eff: f64
+}
+
+priv fn clean_finite(x: f64) -> f64 {
+    if std.f64.is_finite(x) {
+        return x
+    }
+    0.0
+}
+
+priv fn ns_diff_ms(start_ns: u64, end_ns: u64) -> f64 {
+    if end_ns <= start_ns {
+        return 0.0
+    }
+    (end_ns - start_ns).to_f64() / NS_PER_MS
+}
+
+priv fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo {
+        return lo
+    }
+    if v > hi {
+        return hi
+    }
+    v
+}
+
+priv fn next_pow2(n: u64) -> u64 {
+    let p: u64 = 1
+    while p < n && p < MAX_ADAPTIVE_NFFT {
+        p *= 2
+    }
+    p
+}
+
+priv fn sparc_nfft(n: u64) -> u64 {
+    let base = next_pow2(n)
+    // Standard Balasubramanian padlevel = 4 (16x) for typical flicks, bounded for long captures.
+    if base <= 1024 {
+        return base * 16
+    }
+    if base <= 16384 {
+        return base * 4
+    }
+    if base < MAX_ADAPTIVE_NFFT {
+        return base
+    }
+    MAX_ADAPTIVE_NFFT
+}
+
+/// In-place iterative radix-2 Cooley-Tukey forward FFT.
+/// Requires `re.len() == im.len()` to be a power of two >= 2.
+priv fn fft_in_place(mut re: Vec<f64>, mut im: Vec<f64>) {
+    let n = re.len()
+    if n < 2 || im.len() != n {
+        return
+    }
+
+    // Bit-reversal permutation
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while (j & bit) != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j ^ bit
+        if i < j {
+            let tr = re[i]
+            re[i] = re[j]
+            re[j] = tr
+            let ti = im[i]
+            im[i] = im[j]
+            im[j] = ti
+        }
+    }
+
+    // Butterfly stages
+    let half_size: u64 = 1
+    while half_size < n {
+        let size = half_size * 2
+        let angle_step = -std.f64.TAU / size.to_f64()
+        let base: u64 = 0
+        while base < n {
+            for k in 0..half_size {
+                let angle = angle_step * k.to_f64()
+                let (sin_a, cos_a) = std.f64.sin_cos(angle)
+                let i_even = base + k
+                let i_odd = i_even + half_size
+                let odd_re = re[i_odd]
+                let odd_im = im[i_odd]
+                let t_re = cos_a * odd_re - sin_a * odd_im
+                let t_im = sin_a * odd_re + cos_a * odd_im
+                let even_re = re[i_even]
+                let even_im = im[i_even]
+                re[i_even] = even_re + t_re
+                im[i_even] = even_im + t_im
+                re[i_odd] = even_re - t_re
+                im[i_odd] = even_im - t_im
+            }
+            base += size
+        }
+        half_size = size
+    }
+}
+
+/// Computes angular speeds (deg/s) aligned 1:1 with `path` and `times_ns`.
+/// `speeds[0]` is `0.0`. Non-increasing or zero `dt` yields `0.0`.
+pub fn angular_speeds_from_path(path: [AngPos], times_ns: [u64]) -> Vec<f64> {
+    let n = if path.len() < times_ns.len() { path.len() } else { times_ns.len() }
+    if n == 0 {
+        return []
+    }
+    let speeds = Vec.with_capacity<f64>(n)
+    speeds.push(0.0)
+    for i in 1..n {
+        let t_prev = times_ns[i - 1]
+        let t_curr = times_ns[i]
+        if t_curr <= t_prev {
+            speeds.push(0.0)
+            continue
+        }
+        let dt_s = (t_curr - t_prev).to_f64() / NS_PER_SEC
+        if dt_s <= 0.0 || !std.f64.is_finite(dt_s) {
+            speeds.push(0.0)
+            continue
+        }
+        let a = path[i - 1]
+        let b = path[i]
+        let dist = std.f64.hypot(b.yaw - a.yaw, b.pitch - a.pitch)
+        let speed = clean_finite(dist / dt_s)
+        speeds.push(speed)
+    }
+    speeds
+}
+
+/// Linearly resamples `speeds` onto a uniform time grid at `sample_rate_hz`.
+/// Returns an empty `Vec` for degenerate inputs (invalid rate, empty, or zero/negative duration).
+pub fn uniform_resample_speeds(speeds: [f64], times_ns: [u64], sample_rate_hz: f64) -> Vec<f64> {
+    let n = if speeds.len() < times_ns.len() { speeds.len() } else { times_ns.len() }
+    if n == 0 || sample_rate_hz <= 0.0 || !std.f64.is_finite(sample_rate_hz) {
+        return []
+    }
+    if n == 1 {
+        return [clean_finite(speeds[0])]
+    }
+    let t0 = times_ns[0]
+    let t_end = times_ns[n - 1]
+    if t_end <= t0 {
+        return []
+    }
+    let dur_s = (t_end - t0).to_f64() / NS_PER_SEC
+    let steps_f = dur_s * sample_rate_hz
+    if !std.f64.is_finite(steps_f) || steps_f < 0.0 {
+        return []
+    }
+    let num_samples = std.f64.floor(steps_f).to_u64() + 1
+    if num_samples > MAX_RESAMPLE_SAMPLES {
+        num_samples = MAX_RESAMPLE_SAMPLES
+    }
+
+    let step_s = 1.0 / sample_rate_hz
+    let out = Vec.with_capacity<f64>(num_samples)
+    let j: u64 = 0
+    for k in 0..num_samples {
+        let t_rel_ns_f = k.to_f64() * step_s * NS_PER_SEC
+        let t_rel_ns = if t_rel_ns_f <= 0.0 { 0 } else { t_rel_ns_f.to_u64() }
+        let t_target = t0 + t_rel_ns
+        if t_target >= t_end {
+            out.push(clean_finite(speeds[n - 1]))
+            continue
+        }
+        while j + 1 < n && times_ns[j + 1] <= t_target {
+            j += 1
+        }
+        if j + 1 >= n {
+            out.push(clean_finite(speeds[n - 1]))
+            continue
+        }
+        let t_a = times_ns[j]
+        let t_b = times_ns[j + 1]
+        if t_b <= t_a || t_target <= t_a {
+            out.push(clean_finite(speeds[j]))
+            continue
+        }
+        let alpha = (t_target - t_a).to_f64() / (t_b - t_a).to_f64()
+        let v = std.f64.lerp(clean_finite(speeds[j]), clean_finite(speeds[j + 1]), alpha)
+        out.push(clean_finite(v))
+    }
+    out
+}
+
+/// Computes Spectral Arc Length (SPARC) smoothness metric on uniformly sampled speeds (deg/s).
+/// Returns a negative value where values closer to `0.0` indicate smoother movement.
+/// Returns `0.0` for short, all-zero, or invalid inputs (never NaN/Inf).
+pub fn sparc_from_speeds(speeds_deg_s: [f64], sample_rate_hz: f64, fc_hz: f64, amp_th: f64) -> f64 {
+    let n = speeds_deg_s.len()
+    if n < 2 || sample_rate_hz <= 0.0 || fc_hz <= 0.0 {
+        return 0.0
+    }
+    if !std.f64.is_finite(sample_rate_hz) || !std.f64.is_finite(fc_hz) {
+        return 0.0
+    }
+
+    let eff_amp_th = if std.f64.is_finite(amp_th) && amp_th >= 0.0 { amp_th } else { 0.0 }
+    let max_abs: f64 = 0.0
+    for i in 0..n {
+        let a = std.f64.abs(clean_finite(speeds_deg_s[i]))
+        if a > max_abs {
+            max_abs = a
+        }
+    }
+    if max_abs <= EPS {
+        return 0.0
+    }
+
+    let nfft = sparc_nfft(n)
+    if nfft < 2 {
+        return 0.0
+    }
+    let fill_len = if n < nfft { n } else { nfft }
+    let re = Vec.with_capacity<f64>(nfft)
+    let im = Vec.with_capacity<f64>(nfft)
+    for i in 0..fill_len {
+        re.push(clean_finite(speeds_deg_s[i]))
+        im.push(0.0)
+    }
+    for i in fill_len..nfft {
+        re.push(0.0)
+        im.push(0.0)
+    }
+
+    fft_in_place(mut re, mut im)
+
+    let half = nfft / 2 + 1
+    let mag = Vec.with_capacity<f64>(half)
+    let max_mag: f64 = 0.0
+    for k in 0..half {
+        let m = std.f64.hypot(re[k], im[k])
+        mag.push(m)
+        if m > max_mag {
+            max_mag = m
+        }
+    }
+    if max_mag <= EPS || !std.f64.is_finite(max_mag) {
+        return 0.0
+    }
+
+    let df = sample_rate_hz / nfft.to_f64()
+    let fc_eff = std.f64.min(fc_hz, sample_rate_hz * 0.5)
+    let k_fc_f = std.f64.floor(fc_eff / df)
+    if !std.f64.is_finite(k_fc_f) || k_fc_f < 1.0 {
+        return 0.0
+    }
+    let k_fc = k_fc_f.to_u64()
+    if k_fc >= half {
+        k_fc = half - 1
+    }
+
+    let k_end: u64 = 0
+    for k in 0..=k_fc {
+        if mag[k] / max_mag >= eff_amp_th {
+            k_end = k
+        }
+    }
+    if k_end < 1 {
+        return 0.0
+    }
+
+    let df_norm = 1.0 / k_end.to_f64()
+    let arc: f64 = 0.0
+    let prev_norm = mag[0] / max_mag
+    for k in 1..=k_end {
+        let curr_norm = mag[k] / max_mag
+        let d_amp = curr_norm - prev_norm
+        arc += std.f64.hypot(df_norm, d_amp)
+        prev_norm = curr_norm
+    }
+    let res = -arc
+    clean_finite(res)
+}
+
+/// Convenience SPARC wrapper with standard Balasubramanian (2015) parameters (`fc = 10 Hz`, `amp_th = 0.05`).
+pub fn sparc_default(speeds_deg_s: [f64], sample_rate_hz: f64) -> f64 {
+    sparc_from_speeds(speeds_deg_s, sample_rate_hz, DEFAULT_SPARC_FC_HZ, DEFAULT_SPARC_AMP_TH)
+}
+
+/// Computes Log Dimensionless Jerk on a uniformly sampled speed profile (deg/s).
+/// Returns `-ln((T^3 / v_peak^2) * integral((d^2v/dt^2)^2 dt))` using central finite differences.
+/// Returns `0.0` when `< 4` samples, invalid `dt_s`, or zero `v_peak`/jerk integral.
+pub fn log_dimensionless_jerk(speeds_deg_s: [f64], dt_s: f64) -> f64 {
+    let n = speeds_deg_s.len()
+    if n < 4 || dt_s <= 0.0 || !std.f64.is_finite(dt_s) {
+        return 0.0
+    }
+
+    let v_peak: f64 = 0.0
+    for i in 0..n {
+        let a = std.f64.abs(clean_finite(speeds_deg_s[i]))
+        if a > v_peak {
+            v_peak = a
+        }
+    }
+    if v_peak <= EPS {
+        return 0.0
+    }
+
+    let inv_dt2 = 1.0 / (dt_s * dt_s)
+    if !std.f64.is_finite(inv_dt2) {
+        return 0.0
+    }
+
+    let integral: f64 = 0.0
+    let prev_sq: f64 = 0.0
+    for i in 1..(n - 1) {
+        let v_prev = clean_finite(speeds_deg_s[i - 1])
+        let v_curr = clean_finite(speeds_deg_s[i])
+        let v_next = clean_finite(speeds_deg_s[i + 1])
+        let d2v = (v_next - 2.0 * v_curr + v_prev) * inv_dt2
+        let curr_sq = d2v * d2v
+        if i >= 2 {
+            integral += 0.5 * (prev_sq + curr_sq) * dt_s
+        }
+        prev_sq = curr_sq
+    }
+
+    if integral <= EPS || !std.f64.is_finite(integral) {
+        return 0.0
+    }
+    let t_dur = (n - 1).to_f64() * dt_s
+    let dim_jerk = (t_dur * t_dur * t_dur) / (v_peak * v_peak) * integral
+    if dim_jerk <= EPS || !std.f64.is_finite(dim_jerk) {
+        return 0.0
+    }
+    clean_finite(-std.f64.ln(dim_jerk))
+}
+
+/// Segments a flick trajectory into reaction time, primary ballistic impulse,
+/// corrective submovement phase, and pre-click confirmation pause.
+pub fn analyze_flick_phases(
+    path: [AngPos],
+    times_ns: [u64],
+    spawn_ns: u64,
+    click_ns: u64,
+    onset_speed_deg_s: f64,
+    confirm_speed_deg_s: f64
+) -> FlickPhases {
+    let n = if path.len() < times_ns.len() { path.len() } else { times_ns.len() }
+    let eff = path_efficiency(path)
+    let speeds = angular_speeds_from_path(path, times_ns)
+    let onset_th = if std.f64.is_finite(onset_speed_deg_s) && onset_speed_deg_s > 0.0 { onset_speed_deg_s } else { 0.0 }
+    let confirm_th = if std.f64.is_finite(confirm_speed_deg_s) && confirm_speed_deg_s > 0.0 { confirm_speed_deg_s } else { 0.0 }
+
+    let peak_speed: f64 = 0.0
+    for i in 0..speeds.len() {
+        if speeds[i] > peak_speed {
+            peak_speed = speeds[i]
+        }
+    }
+    let sub_count = count_velocity_peaks(speeds, onset_th)
+
+    if n < 2 {
+        return FlickPhases {
+            rt_ms: ns_diff_ms(spawn_ns, click_ns),
+            ballistic_ms: 0.0,
+            corrective_ms: 0.0,
+            confirm_ms: 0.0,
+            submovement_count: sub_count,
+            peak_speed_deg_s: peak_speed,
+            sparc: 0.0,
+            path_eff: eff,
+        }
+    }
+
+    // Last sample at or before click_ns (fallback to n - 1 if timestamps precede nothing).
+    let last_idx: u64 = 0
+    for i in 0..n {
+        if times_ns[i] <= click_ns {
+            last_idx = i
+        }
+    }
+    if times_ns[0] > click_ns {
+        last_idx = n - 1
+    }
+
+    // Detect movement onset: first sample >= onset_th (preferring samples >= spawn_ns).
+    let found_onset = false
+    let onset_idx: u64 = 0
+    for i in 0..=last_idx {
+        if times_ns[i] >= spawn_ns && speeds[i] >= onset_th {
+            onset_idx = i
+            found_onset = true
+            break
+        }
+    }
+    if !found_onset {
+        for i in 0..=last_idx {
+            if speeds[i] >= onset_th {
+                onset_idx = i
+                found_onset = true
+                break
+            }
+        }
+    }
+    if !found_onset {
+        return FlickPhases {
+            rt_ms: ns_diff_ms(spawn_ns, click_ns),
+            ballistic_ms: 0.0,
+            corrective_ms: 0.0,
+            confirm_ms: 0.0,
+            submovement_count: sub_count,
+            peak_speed_deg_s: peak_speed,
+            sparc: 0.0,
+            path_eff: eff,
+        }
+    }
+
+    let safe_end_ns = if click_ns >= spawn_ns { click_ns } else { times_ns[last_idx] }
+    let onset_ns = clamp_u64(times_ns[onset_idx], spawn_ns, safe_end_ns)
+    let rt_ms = ns_diff_ms(spawn_ns, onset_ns)
+
+    // Detect click confirmation pause: trailing contiguous span strictly below confirm_th.
+    let confirm_idx = last_idx
+    let has_confirm = speeds[last_idx] < confirm_th
+    if has_confirm {
+        while confirm_idx > onset_idx && speeds[confirm_idx - 1] < confirm_th {
+            confirm_idx -= 1
+        }
+    }
+    let confirm_ns = if has_confirm {
+        clamp_u64(times_ns[confirm_idx], onset_ns, safe_end_ns)
+    } else {
+        safe_end_ns
+    }
+    let confirm_ms = ns_diff_ms(confirm_ns, safe_end_ns)
+    let move_end_idx = if has_confirm { confirm_idx } else { last_idx }
+    let move_end_ns = confirm_ns
+
+    // Primary ballistic peak inside [onset_idx, move_end_idx].
+    let max_idx = onset_idx
+    let max_v = speeds[onset_idx]
+    for i in (onset_idx + 1)..=move_end_idx {
+        if speeds[i] > max_v {
+            max_v = speeds[i]
+            max_idx = i
+        }
+    }
+
+    // End of ballistic phase: valley followed by secondary re-acceleration, else full move.
+    let has_valley = false
+    let ballistic_end_idx = move_end_idx
+    if max_idx + 2 <= move_end_idx {
+        for j in (max_idx + 1)..move_end_idx {
+            if speeds[j] <= speeds[j - 1] && speeds[j] < speeds[j + 1] {
+                ballistic_end_idx = j
+                has_valley = true
+                break
+            }
+        }
+    }
+
+    let ballistic_end_ns = if has_valley {
+        clamp_u64(times_ns[ballistic_end_idx], onset_ns, move_end_ns)
+    } else {
+        move_end_ns
+    }
+    let ballistic_ms = ns_diff_ms(onset_ns, ballistic_end_ns)
+    let corrective_ms = ns_diff_ms(ballistic_end_ns, move_end_ns)
+
+    // SPARC evaluated on the active movement segment [onset_idx..=move_end_idx].
+    let seg_len = if move_end_idx >= onset_idx { move_end_idx - onset_idx + 1 } else { 0 }
+    let sparc_val: f64 = 0.0
+    if seg_len >= 2 {
+        let seg_speeds = speeds.slice(onset_idx, move_end_idx + 1)
+        let seg_times = Vec.with_capacity<u64>(seg_len)
+        for i in onset_idx..=move_end_idx {
+            seg_times.push(times_ns[i])
+        }
+        let resampled = uniform_resample_speeds(seg_speeds, seg_times, DEFAULT_RESAMPLE_HZ)
+        sparc_val = sparc_default(resampled, DEFAULT_RESAMPLE_HZ)
+    }
+
+    FlickPhases {
+        rt_ms: rt_ms,
+        ballistic_ms: ballistic_ms,
+        corrective_ms: corrective_ms,
+        confirm_ms: confirm_ms,
+        submovement_count: sub_count,
+        peak_speed_deg_s: peak_speed,
+        sparc: sparc_val,
+        path_eff: eff,
+    }
+}

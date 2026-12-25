@@ -81,10 +81,18 @@ pub fn draw_dyn_hud_stats(dyn_scen: DynamicScenario, px: f64, py: f64) needs { A
     }
 }
 
+@derive(Copy)
+pub struct RoundKinematics {
+    pub avg_sparc: f64
+    pub avg_ldlj: f64
+    pub flick_count: i32
+}
+
 pub fn draw_round_summary(
     cfg: AppConfig,
     scen: StaticScenario,
     dyn_scen: DynamicScenario,
+    rk: RoundKinematics,
     saved_id: i32,
     sw: f64,
     sh: f64
@@ -105,7 +113,9 @@ pub fn draw_round_summary(
         host_draw_str((rx + 28.0).to_f32(), (ry + 62.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "SCORE: ${scen.score}   BEST: $best")
         host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "HITS: ${scen.hits}   MISS: ${scen.misses}   ACC: ${format_fixed(acc, 1)}%")
         host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TTK: ${format_fixed(scen.avg_ttk_ms, 0)} ms   OVER: ${format_fixed(scen.avg_overshoot_deg, 2)} deg")
-        host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "KPM: ${format_fixed(kpm, 1)}   STREAK: ${scen.max_streak}")
+        let sparc_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_sparc, 2)}" } else { "--" }
+        let ldlj_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_ldlj, 1)}" } else { "--" }
+        host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "KPM: ${format_fixed(kpm, 1)}  SPARC: $sparc_str  LDLJ: $ldlj_str")
         host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
     } else if cfg.scenario_idx == SCENARIO_SWITCH {
         let kpm = dyn_kpm(dyn_scen)
