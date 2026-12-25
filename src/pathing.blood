@@ -1,0 +1,164 @@
+namespace adrenalina
+
+// Phase 13: Multi-target optimal selection (0/1) and straight-line path deviation metrics.
+
+@derive(Copy)
+pub struct PathEval {
+    pub optimal_choice: i32
+    pub dist_chosen_deg: f64
+    pub dist_nearest_deg: f64
+    pub choice_waste_deg: f64
+    pub path_len_deg: f64
+    pub path_excess_deg: f64
+    pub rms_perp_dev_deg: f64
+    pub max_perp_dev_deg: f64
+    pub optimal_ratio: f64
+}
+
+pub struct PathingSummary {
+    pub eval_count: i32
+    pub optimal_hits: i32
+    pub sum_waste_deg: f64
+    pub sum_rms_dev_deg: f64
+    pub sum_max_dev_deg: f64
+    pub sum_excess_deg: f64
+    pub sum_opt_ratio: f64
+    pub last_start: AngPos
+    pub last_chosen: AngPos
+    pub last_nearest: AngPos
+    pub last_optimal: i32
+    pub has_last: bool
+}
+
+priv fn path_wrap_yaw(a: f64, b: f64) -> f64 {
+    let d = a - b
+    d - std.f64.floor((d + 180.0) / 360.0) * 360.0
+}
+
+priv fn path_ang_dist(a: AngPos, b: AngPos) -> f64 {
+    std.f64.hypot(path_wrap_yaw(b.yaw, a.yaw), b.pitch - a.pitch)
+}
+
+/// Shortest perpendicular distance (deg) from point `pt` to finite segment `a -> b`.
+pub fn perp_dist_to_segment(pt: AngPos, a: AngPos, b: AngPos) -> f64 {
+    let abx = path_wrap_yaw(b.yaw, a.yaw)
+    let aby = b.pitch - a.pitch
+    let apx = path_wrap_yaw(pt.yaw, a.yaw)
+    let apy = pt.pitch - a.pitch
+    let len_sq = abx * abx + aby * aby
+    if len_sq <= 0.000001 {
+        return std.f64.hypot(apx, apy)
+    }
+    let t = std.f64.clamp((apx * abx + apy * aby) / len_sq, 0.0, 1.0)
+    let px = abx * t
+    let py = aby * t
+    std.f64.hypot(apx - px, apy - py)
+}
+
+/// Evaluates target selection optimality (0/1), choice waste, and straight-line deviation.
+pub fn pathing_eval_flick(start: AngPos, chosen: AngPos, nearest: AngPos, samples: [AngPos]) -> PathEval {
+    let d_chosen = path_ang_dist(start, chosen)
+    let d_near = path_ang_dist(start, nearest)
+    // Allow 0.25 deg tie epsilon for visually equidistant targets.
+    let opt: i32 = if d_chosen <= d_near + 0.25 { 1 } else { 0 }
+    let waste = if d_chosen > d_near { d_chosen - d_near } else { 0.0 }
+
+    let path_len: f64 = 0.0
+    let sum_sq_dev: f64 = 0.0
+    let max_dev: f64 = 0.0
+    let n = samples.len()
+    if n > 0 {
+        let prev = start
+        for i in 0..n {
+            let cur = samples[i]
+            path_len += path_ang_dist(prev, cur)
+            let dev = perp_dist_to_segment(cur, start, chosen)
+            sum_sq_dev += dev * dev
+            if dev > max_dev {
+                max_dev = dev
+            }
+            prev = cur
+        }
+    }
+    let rms_dev = if n > 0 { std.f64.sqrt(sum_sq_dev / n.to_f64()) } else { 0.0 }
+    let eff_len = if path_len > 0.0 { path_len } else { d_chosen }
+    let excess = if eff_len > d_chosen { eff_len - d_chosen } else { 0.0 }
+    let raw_ratio = if d_near > 0.05 { eff_len / d_near } else { 1.0 }
+    let ratio = if raw_ratio < 1.0 { 1.0 } else { raw_ratio }
+    PathEval {
+        optimal_choice: opt,
+        dist_chosen_deg: d_chosen,
+        dist_nearest_deg: d_near,
+        choice_waste_deg: waste,
+        path_len_deg: eff_len,
+        path_excess_deg: excess,
+        rms_perp_dev_deg: rms_dev,
+        max_perp_dev_deg: max_dev,
+        optimal_ratio: ratio,
+    }
+}
+
+pub fn pathing_new() -> PathingSummary {
+    let z = AngPos { yaw: 0.0, pitch: 0.0 }
+    PathingSummary {
+        eval_count: 0,
+        optimal_hits: 0,
+        sum_waste_deg: 0.0,
+        sum_rms_dev_deg: 0.0,
+        sum_max_dev_deg: 0.0,
+        sum_excess_deg: 0.0,
+        sum_opt_ratio: 0.0,
+        last_start: z,
+        last_chosen: z,
+        last_nearest: z,
+        last_optimal: 1,
+        has_last: false,
+    }
+}
+
+pub fn pathing_reset(mut ps: PathingSummary) {
+    ps.eval_count = 0
+    ps.optimal_hits = 0
+    ps.sum_waste_deg = 0.0
+    ps.sum_rms_dev_deg = 0.0
+    ps.sum_max_dev_deg = 0.0
+    ps.sum_excess_deg = 0.0
+    ps.sum_opt_ratio = 0.0
+    ps.last_optimal = 1
+    ps.has_last = false
+}
+
+pub fn pathing_record(mut ps: PathingSummary, start: AngPos, chosen: AngPos, nearest: AngPos, ev: PathEval) {
+    ps.eval_count += 1
+    ps.optimal_hits += ev.optimal_choice
+    ps.sum_waste_deg += ev.choice_waste_deg
+    ps.sum_rms_dev_deg += ev.rms_perp_dev_deg
+    ps.sum_max_dev_deg += ev.max_perp_dev_deg
+    ps.sum_excess_deg += ev.path_excess_deg
+    ps.sum_opt_ratio += ev.optimal_ratio
+    ps.last_start = start
+    ps.last_chosen = chosen
+    ps.last_nearest = nearest
+    ps.last_optimal = ev.optimal_choice
+    ps.has_last = true
+}
+
+pub fn pathing_optimal_pct(ps: PathingSummary) -> f64 {
+    if ps.eval_count <= 0 { return 0.0 }
+    (ps.optimal_hits.to_f64() / ps.eval_count.to_f64()) * 100.0
+}
+
+pub fn pathing_mean_waste_deg(ps: PathingSummary) -> f64 {
+    if ps.eval_count <= 0 { return 0.0 }
+    ps.sum_waste_deg / ps.eval_count.to_f64()
+}
+
+pub fn pathing_mean_rms_dev_deg(ps: PathingSummary) -> f64 {
+    if ps.eval_count <= 0 { return 0.0 }
+    ps.sum_rms_dev_deg / ps.eval_count.to_f64()
+}
+
+pub fn pathing_mean_optimal_ratio(ps: PathingSummary) -> f64 {
+    if ps.eval_count <= 0 { return 1.0 }
+    ps.sum_opt_ratio / ps.eval_count.to_f64()
+}

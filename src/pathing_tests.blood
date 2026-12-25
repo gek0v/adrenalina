@@ -1,0 +1,64 @@
+namespace adrenalina
+
+priv fn path_approx(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "perp_dist_to_segment measures exact orthogonal distance and clamps endpoints" {
+    let a = AngPos { yaw: 0.0, pitch: 0.0 }
+    let b = AngPos { yaw: 10.0, pitch: 0.0 }
+    assert path_approx(perp_dist_to_segment(AngPos { yaw: 5.0, pitch: 2.5 }, a, b), 2.5, 0.001)
+    assert path_approx(perp_dist_to_segment(AngPos { yaw: 5.0, pitch: 0.0 }, a, b), 0.0, 0.001)
+    assert path_approx(perp_dist_to_segment(AngPos { yaw: -3.0, pitch: 4.0 }, a, b), 5.0, 0.001)
+}
+
+test "pathing_eval_flick detects optimal straight flick vs curved suboptimal jump" {
+    let start = AngPos { yaw: 0.0, pitch: 0.0 }
+    let near = AngPos { yaw: 5.0, pitch: 0.0 }
+    let far = AngPos { yaw: 10.0, pitch: 0.0 }
+
+    let straight: Vec<AngPos> = [
+        AngPos { yaw: 2.5, pitch: 0.0 },
+        AngPos { yaw: 5.0, pitch: 0.0 },
+    ]
+    let e_opt = pathing_eval_flick(start, near, near, straight.view_of())
+    assert e_opt.optimal_choice == 1
+    assert path_approx(e_opt.choice_waste_deg, 0.0, 0.001)
+    assert path_approx(e_opt.rms_perp_dev_deg, 0.0, 0.001)
+    assert path_approx(e_opt.optimal_ratio, 1.0, 0.001)
+
+    let arc: Vec<AngPos> = [
+        AngPos { yaw: 5.0, pitch: 3.0 },
+        AngPos { yaw: 10.0, pitch: 0.0 },
+    ]
+    let e_bad = pathing_eval_flick(start, far, near, arc.view_of())
+    assert e_bad.optimal_choice == 0
+    assert path_approx(e_bad.choice_waste_deg, 5.0, 0.001)
+    assert path_approx(e_bad.max_perp_dev_deg, 3.0, 0.001)
+    assert e_bad.optimal_ratio > 2.2
+    assert e_bad.path_excess_deg > 1.5
+}
+
+test "pathing summary aggregates percentages and resets cleanly" {
+    let ps = pathing_new()
+    let s = AngPos { yaw: 0.0, pitch: 0.0 }
+    let near = AngPos { yaw: 4.0, pitch: 0.0 }
+    let far = AngPos { yaw: 10.0, pitch: 0.0 }
+    let straight: Vec<AngPos> = [AngPos { yaw: 4.0, pitch: 0.0 }]
+    let arc: Vec<AngPos> = [AngPos { yaw: 5.0, pitch: 2.0 }, AngPos { yaw: 10.0, pitch: 0.0 }]
+    let e1 = pathing_eval_flick(s, near, near, straight.view_of())
+    let e2 = pathing_eval_flick(s, far, near, arc.view_of())
+    pathing_record(mut ps, s, near, near, e1)
+    pathing_record(mut ps, s, far, near, e2)
+    assert ps.eval_count == 2
+    assert ps.has_last
+    assert path_approx(pathing_optimal_pct(ps), 50.0, 0.01)
+    assert path_approx(pathing_mean_waste_deg(ps), 3.0, 0.01)
+    assert pathing_mean_rms_dev_deg(ps) > 0.5
+    assert pathing_mean_optimal_ratio(ps) > 1.5
+
+    pathing_reset(mut ps)
+    assert ps.eval_count == 0
+    assert !ps.has_last
+    assert path_approx(pathing_optimal_pct(ps), 0.0, 0.001)
+}

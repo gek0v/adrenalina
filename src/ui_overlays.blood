@@ -31,6 +31,7 @@ pub const OACT_GHOST_SCRUB: i32 = 19
 
 pub struct OverlayExtras {
     pub rp: ResultsPlus
+    pub pathing: PathingSummary
     pub ghost: GhostReplay
     pub coach: CoachState
     pub dpi_calib: DpiCalibState
@@ -55,6 +56,7 @@ pub fn extras_new(cfg: AppConfig, now_ns: u64) -> OverlayExtras {
     let base_cm = config_cm_per_360(cfg)
     OverlayExtras {
         rp: rp_new(),
+        pathing: pathing_new(),
         ghost: ghost_new(),
         coach: coach_default_state(),
         dpi_calib: dpi_calib_new(),
@@ -92,6 +94,7 @@ pub fn extras_load_assets(mut ex: OverlayExtras, scenario_idx: i32) needs { std.
 pub fn extras_reset_round(mut ex: OverlayExtras, cfg: AppConfig, aspect: f64, now_ns: u64) {
     let key = rp_make_context_key(scenario_slug(cfg.scenario_idx), config_cm_per_360(cfg), cfg.dpi, config_vfov_deg(cfg, aspect))
     rp_reset(mut ex.rp, key)
+    pathing_reset(mut ex.pathing)
     ghost_reset_current(mut ex.ghost)
     ex.round_elapsed_ms = 0.0
     ex.shot_start_ms = 0.0
@@ -242,7 +245,7 @@ priv fn draw_results_plus_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs 
     let dps = rp_effective_dps(ex.rp)
     host_draw_str((p.x + 36.0).to_f32(), (my + 14.0).to_f32(), 1.25, 0.94, 0.98, 1.0, 1.0, "TRIALS: ${ex.rp.trials.len()}   MAX STREAK: ${ex.rp.max_streak}   CLICK SPD: ${format_fixed(clk_spd, 1)} d/s")
     host_draw_str((p.x + 36.0).to_f32(), (my + 36.0).to_f32(), 1.25, 0.78, 0.88, 0.98, 1.0, "EDGE TRACK: ${format_fixed(edge_pct, 1)}%   EXITS T/L: ${ex.rp.exit_trailing}/${ex.rp.exit_leading}   EFF DPS: ${format_fixed(dps, 1)}")
-    host_draw_str((p.x + 36.0).to_f32(), (my + 58.0).to_f32(), 1.25, 1.0, 0.84, 0.34, 1.0, "PACE CEILING: +${format_fixed(gain, 1)}% KPM  BOTTLENECK: $bneck")
+    host_draw_str((p.x + 36.0).to_f32(), (my + 58.0).to_f32(), 1.25, 1.0, 0.84, 0.34, 1.0, "CEIL:+${format_fixed(gain, 1)}% ($bneck) | OPT:${format_fixed(pathing_optimal_pct(ex.pathing), 0)}% DEV:${format_fixed(pathing_mean_rms_dev_deg(ex.pathing), 2)}d R:${format_fixed(pathing_mean_optimal_ratio(ex.pathing), 2)}x")
 
     ov_btn(p.x + 22.0, p.y + 426.0, 168.0, 34.0, "EXPORT TRIALS CSV", false, acc)
     ov_btn(p.x + 204.0, p.y + 426.0, 152.0, 34.0, "OPEN GHOST REPLAY", false, acc)
@@ -419,6 +422,15 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
     let sr: f32 = 0.70
     let sg: f32 = 0.80
     let sb: f32 = 0.90
+    if ex.pathing.has_last {
+        let (sx, sy) = ghost_world_to_px(ex.pathing.last_start.yaw, ex.pathing.last_start.pitch, cx, cy, aw, ah)
+        let (chx, chy) = ghost_world_to_px(ex.pathing.last_chosen.yaw, ex.pathing.last_chosen.pitch, cx, cy, aw, ah)
+        draw_dotted_seg(sx, sy, chx, chy, 18, 2.0, 0.25, 0.88, 1.0, 0.65)
+        if ex.pathing.last_optimal == 0 {
+            let (nx, ny) = ghost_world_to_px(ex.pathing.last_nearest.yaw, ex.pathing.last_nearest.pitch, cx, cy, aw, ah)
+            draw_dotted_seg(sx, sy, nx, ny, 14, 2.0, 0.96, 0.38, 0.84, 0.55)
+        }
+    }
     if ghost_sample_at(pts, t_now) is .Some(cur) {
         let (tx, ty) = ghost_world_to_px(cur.tgt_yaw, cur.tgt_pitch, cx, cy, aw, ah)
         let (mx, my) = ghost_world_to_px(cur.cam_yaw, cur.cam_pitch, cx, cy, aw, ah)
@@ -429,15 +441,7 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
         let lr: f32 = if on_tgt { 0.28 } else { 1.0 }
         let lg: f32 = if on_tgt { 0.96 } else { 0.36 }
         let lb: f32 = if on_tgt { 0.62 } else { 0.32 }
-        // Dotted connector from aim to target
-        let k: i32 = 1
-        while k < 10 {
-            let kf = k.to_f64() / 10.0
-            let lx = mx + (tx - mx) * kf
-            let ly = my + (ty - my) * kf
-            AdHost.draw_rect((lx - 1.0).to_f32(), (ly - 1.0).to_f32(), 2.0, 2.0, lr, lg, lb, 0.85)
-            k += 1
-        }
+        draw_dotted_seg(mx, my, tx, ty, 10, 2.0, lr, lg, lb, 0.85)
         // Target ring
         AdHost.draw_rect((tx - 9.0).to_f32(), (ty - 9.0).to_f32(), 18.0, 18.0, 0.14, 0.88, 0.56, 0.18)
         AdHost.draw_rect_border((tx - 9.0).to_f32(), (ty - 9.0).to_f32(), 18.0, 18.0, 2.0, 0.22, 0.98, 0.68, 1.0)
@@ -453,8 +457,8 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
 
     let (cur_err, pb_err) = ghost_compare_mean_err(ex.ghost)
     let avg_e = if use_pb { pb_err } else { cur_err }
-    host_draw_str((ax + 12.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN BOX = TARGET")
-    host_draw_str((ax + 178.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 1.0, 0.84, 0.28, 1.0, "AMBER DOT = AIM (AVG ${format_fixed(avg_e, 2)} deg)")
+    host_draw_str((ax + 12.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN=TARGET  CYAN=IDEAL LINE")
+    host_draw_str((ax + 266.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 1.0, 0.84, 0.28, 1.0, "AMBER=AIM (${format_fixed(avg_e, 2)}d)  OPT:${format_fixed(pathing_optimal_pct(ex.pathing), 0)}% W:${format_fixed(pathing_mean_waste_deg(ex.pathing), 1)}d")
     host_draw_str((ax + 12.0).to_f32(), (ay + ah - 18.0).to_f32(), 1.0, sr, sg, sb, 1.0, status_txt)
 
     // Interactive timeline scrubber bar with on-target heatmap strip

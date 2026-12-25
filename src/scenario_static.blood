@@ -43,6 +43,8 @@ pub struct StaticScenario {
     pub avg_overshoot_deg: f64
     pub last_shot_pos: AngPos
     pub last_target_pos: AngPos
+    pub last_flick_start: AngPos
+    pub last_nearest_pos: AngPos
     pub last_hit_ns: u64
     pub rng_state: u64
     pub next_id: u64
@@ -210,6 +212,8 @@ pub fn static_new(seed: u64, duration_s: i32, radius: f64) -> StaticScenario {
         avg_overshoot_deg: 0.0,
         last_shot_pos: AngPos { yaw: 0.0, pitch: 0.0 },
         last_target_pos: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_flick_start: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_nearest_pos: AngPos { yaw: 0.0, pitch: 0.0 },
         last_hit_ns: 0,
         rng_state: init_seed,
         next_id: 1,
@@ -373,6 +377,8 @@ pub fn static_fire(mut s: StaticScenario, now_ns: u64) -> ShotFeedback {
     if hit_opt is .Some(hit_idx) {
         let tgt = s.targets[hit_idx]
         let tgt_pos = dir_to_ang_pos(tgt.x, tgt.y, tgt.z)
+        let flick_start = s.last_shot_pos
+        let near_pos = if find_nearest_target_ang(s.targets, flick_start) is .Some(np) { np } else { tgt_pos }
         let err = decompose_flick_error(s.last_target_pos, tgt_pos, shot_pos)
         let ttk_ms = if s.hits > 0 && now_ns >= s.last_hit_ns {
             (now_ns - s.last_hit_ns).to_f64() / 1000000.0
@@ -393,6 +399,8 @@ pub fn static_fire(mut s: StaticScenario, now_ns: u64) -> ShotFeedback {
         s.avg_overshoot_deg = s.avg_overshoot_deg + (err.along_path_deg - s.avg_overshoot_deg) / n_hits
         s.last_shot_pos = shot_pos
         s.last_target_pos = tgt_pos
+        s.last_flick_start = flick_start
+        s.last_nearest_pos = near_pos
         s.last_hit_ns = now_ns
         spawn_target_at(mut s, hit_idx, now_ns, 1.0)
         return ShotFeedback {

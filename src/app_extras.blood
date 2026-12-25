@@ -192,6 +192,17 @@ pub fn handle_finished_ui(
     0
 }
 
+pub fn draw_dotted_seg(x0: f64, y0: f64, x1: f64, y1: f64, steps: i32, sz: f32, r: f32, g: f32, b: f32, a: f32) needs { AdHost } {
+    let k: i32 = 1
+    while k < steps {
+        let kf = k.to_f64() / steps.to_f64()
+        let lx = x0 + (x1 - x0) * kf
+        let ly = y0 + (y1 - y0) * kf
+        AdHost.draw_rect((lx - sz.to_f64() * 0.5).to_f32(), (ly - sz.to_f64() * 0.5).to_f32(), sz, sz, r, g, b, a)
+        k += 1
+    }
+}
+
 pub fn round_summary_btn_hit(mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
     let rw: f64 = 496.0
     let rh: f64 = 304.0

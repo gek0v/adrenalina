@@ -282,6 +282,10 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                             let shot_sparc: f64 = 0.0
                             if fb.hit {
                                 AdAudio.play_hit()
+                                if scen.hits > 1 {
+                                    let pev = pathing_eval_flick(scen.last_flick_start, scen.last_target_pos, scen.last_nearest_pos, flick_path)
+                                    pathing_record(mut ex.pathing, scen.last_flick_start, scen.last_target_pos, scen.last_nearest_pos, pev)
+                                }
                                 if flick_path.len() >= 4 {
                                     let ph = analyze_flick_phases(flick_path, flick_times, flick_start_ns, raw_ev.t_ns, 15.0, 25.0)
                                     let raw_spd = angular_speeds_from_path(flick_path, flick_times)
