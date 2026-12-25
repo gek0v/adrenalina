@@ -141,8 +141,8 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
             host_draw_str((bx + (bw - lw) * 0.5).to_f32(), (by + 96.0).to_f32(), 1.25, 0.82, 0.90, 0.98, 1.0, lbl)
         }
 
-        // Crosshair (exact center, hidden on ROUND DONE)
-        if !is_finished {
+        // Crosshair (exact center, shown only during active play)
+        if round_phase == 2 {
             let cc = crosshair_color_rgb(cfg.crosshair_color_idx)
             let dot: i32 = if cfg.crosshair_style == 1 || cfg.crosshair_style == 2 { 1 } else { 0 }
             AdHost.draw_crosshair(
