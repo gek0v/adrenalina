@@ -1,0 +1,64 @@
+namespace adrenalina
+
+priv fn act_make_row(ts: str) -> SessionRecord {
+    SessionRecord {
+        timestamp: ts.clone(),
+        file: "test.adraw",
+        scenario_idx: 0,
+        game_idx: 0,
+        cm360: 34.0,
+        duration_s: 60,
+        score: 18000,
+        hits: 180,
+        misses: 5,
+        acc_or_tot: 97.0,
+        rmse_or_over: 0.0,
+        avg_ttk_ms: 300.0,
+        kpm: 180.0,
+        samples: 1000,
+        overflows: 0,
+        difficulty: 1,
+    }
+}
+
+test "activity calendar math handles epoch leap years and weekdays" {
+    assert activity_days_from_civil(1970, 1, 1) == 0
+    assert activity_weekday_mon0(0) == 3 // Thursday
+    assert activity_days_from_civil(2026, 12, 25) == activity_parse_day("2026-12-25 04:14:30")
+    assert activity_month_from_day(activity_days_from_civil(2026, 12, 25)) == 12
+    assert activity_month_short(12) == "Dec"
+    assert activity_days_from_civil(2024, 3, 1) - activity_days_from_civil(2024, 2, 28) == 2
+}
+
+test "activity_build computes streaks counts and grid placement" {
+    let rows: Vec<SessionRecord> = [
+        act_make_row("2026-12-20 10:00:00"),
+        act_make_row("2026-12-21 10:00:00"),
+        act_make_row("2026-12-23 10:00:00"),
+        act_make_row("2026-12-24 11:00:00"),
+        act_make_row("2026-12-25 02:00:00"),
+        act_make_row("2026-12-25 03:00:00"),
+        act_make_row("2026-12-25 04:00:00"),
+    ]
+    let act = activity_build(rows.view_of())
+    assert act.total_plays == 7
+    assert act.active_days == 5
+    assert act.current_streak == 3
+    assert act.best_streak == 3
+    assert act.max_day_plays == 3
+    assert act.grid.len() == ACT_GRID_CELLS
+    let last_off = (act.last_day - act.start_day).to_u64()
+    assert act.grid[last_off] == 3
+    assert activity_level(0, 3) == 0
+    assert activity_level(1, 3) == 1
+    assert activity_level(3, 3) == 4
+}
+
+test "activity_build handles empty history gracefully" {
+    let empty: Vec<SessionRecord> = []
+    let act = activity_build(empty.view_of())
+    assert act.total_plays == 0
+    assert act.active_days == 0
+    assert act.current_streak == 0
+    assert act.best_streak == 0
+}

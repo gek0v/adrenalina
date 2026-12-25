@@ -523,7 +523,7 @@ fn draw_tab2(m: MenuState, cfg: AppConfig, acc: Rgb, perf: AdPerfStats, p: UiRec
 pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
     draw_hud(cfg, scen, dyn_scen, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
     if !m.open {
-        draw_active_overlay(m.overlay_mode, cfg, ex, sw, sh)
+        draw_active_overlay(m.overlay_mode, cfg, ex, hist_rows, sw, sh)
         return
     }
     let acc = ui_accent_rgb(cfg.ui_accent_idx)
@@ -584,5 +584,5 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     }
     draw_button(rs.x, rs.y, rs.w, rs.h, "RESTART (R)", false, false, false, acc)
     draw_button(rm.x, rm.y, rm.w, rm.h, "RESUME (ESC)", false, true, false, acc)
-    draw_active_overlay(m.overlay_mode, cfg, ex, sw, sh)
+    draw_active_overlay(m.overlay_mode, cfg, ex, hist_rows, sw, sh)
 }

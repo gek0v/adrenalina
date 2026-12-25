@@ -6,6 +6,7 @@ pub const OVERLAY_RESULTS_PLUS: i32 = 1
 pub const OVERLAY_COACH: i32 = 2
 pub const OVERLAY_SENS_TOOLS: i32 = 3
 pub const OVERLAY_GHOST: i32 = 4
+pub const OVERLAY_ACTIVITY: i32 = 5
 
 // Action codes emitted by overlay buttons
 pub const OACT_NONE: i32 = 0
@@ -508,7 +509,7 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
     host_draw_str((p.x + 22.0).to_f32(), (p.y + 478.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "GREEN TIMELINE = ON-TARGET   |   < / > = +-0.25s   |   DRAG BAR TO SCRUB")
 }
 
-pub fn draw_active_overlay(mode: i32, cfg: AppConfig, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
+pub fn draw_active_overlay(mode: i32, cfg: AppConfig, ex: OverlayExtras, hist_rows: [SessionRecord], sw: f64, sh: f64) needs { AdHost } {
     if mode == OVERLAY_NONE {
         return
     }
@@ -523,6 +524,8 @@ pub fn draw_active_overlay(mode: i32, cfg: AppConfig, ex: OverlayExtras, sw: f64
         draw_sens_tools_overlay(cfg, ex, acc, sw, sh, p)
     } else if mode == OVERLAY_GHOST {
         draw_ghost_overlay(ex, acc, p)
+    } else if mode == OVERLAY_ACTIVITY {
+        draw_activity_overlay(hist_rows, acc, p)
     }
 }
 

@@ -1,0 +1,110 @@
+namespace adrenalina
+
+priv fn draw_act_kpi(x: f64, y: f64, w: f64, label: str, val: str, r: f32, g: f32, b: f32) needs { AdHost } {
+    AdHost.draw_rect(x.to_f32(), y.to_f32(), w.to_f32(), 54.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border(x.to_f32(), y.to_f32(), w.to_f32(), 54.0, 1.0, 0.22, 0.32, 0.42, 0.92)
+    host_draw_str((x + 14.0).to_f32(), (y + 10.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, label)
+    host_draw_str((x + 14.0).to_f32(), (y + 28.0).to_f32(), 1.75, r, g, b, 1.0, val)
+}
+
+priv fn act_cell_rgb(lvl: i32, acc: Rgb) -> (f32, f32, f32) {
+    if lvl <= 0 {
+        return (0.11, 0.13, 0.17)
+    }
+    let scale: f64 = match lvl {
+        1 => 0.34
+        2 => 0.56
+        3 => 0.80
+        _ => 1.00
+    }
+    let r = (0.08 + acc.r * 0.92 * scale).to_f32()
+    let g = (0.08 + acc.g * 0.92 * scale).to_f32()
+    let b = (0.10 + acc.b * 0.90 * scale).to_f32()
+    (r, g, b)
+}
+
+pub fn draw_activity_overlay(rows: [SessionRecord], acc: Rgb, p: UiRect) needs { AdHost } {
+    let act = activity_build(rows)
+    let ar = acc.r.to_f32()
+    let ag = acc.g.to_f32()
+    let ab = acc.b.to_f32()
+
+    AdHost.draw_rect(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 0.06, 0.08, 0.11, 0.97)
+    AdHost.draw_rect_border(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 2.0, ar, ag, ab, 0.98)
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 18.0).to_f32(), 1.75, ar, ag, ab, 1.0, "ACTIVITY & DAILY STREAK")
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 42.0).to_f32(), 1.0, 0.64, 0.74, 0.86, 1.0, "Showing ${act.total_plays} plays across ${act.active_days} active day(s) in the last 52 weeks")
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 58.0).to_f32(), (p.w - 44.0).to_f32(), 1.0, 0.22, 0.30, 0.40, 1.0)
+    AdHost.draw_rect((p.x + p.w - 110.0).to_f32(), (p.y + 18.0).to_f32(), 88.0, 28.0, 0.12, 0.14, 0.19, 0.96)
+    AdHost.draw_rect_border((p.x + p.w - 110.0).to_f32(), (p.y + 18.0).to_f32(), 88.0, 28.0, 1.0, 0.28, 0.34, 0.44, 0.96)
+    host_draw_str((p.x + p.w - 86.0).to_f32(), (p.y + 28.0).to_f32(), 1.0, 0.96, 0.98, 1.0, 1.0, "CLOSE")
+
+    // 4 KPI cards (balanced vertically inside 760x540 modal)
+    let ky = p.y + 104.0
+    draw_act_kpi(p.x + 22.0, ky, 168.0, "TOTAL PLAYS", "${act.total_plays}", ar, ag, ab)
+    draw_act_kpi(p.x + 204.0, ky, 168.0, "ACTIVE DAYS", "${act.active_days}", 0.92, 0.96, 1.0)
+    draw_act_kpi(p.x + 386.0, ky, 168.0, "CURRENT STREAK", "${act.current_streak}d", 0.30, 0.96, 0.65)
+    draw_act_kpi(p.x + 568.0, ky, 170.0, "BEST STREAK", "${act.best_streak}d", 1.0, 0.82, 0.30)
+
+    // Heatmap card (52 columns x 7 rows)
+    let cx = p.x + 22.0
+    let cy = p.y + 188.0
+    let cw = p.w - 44.0
+    let ch: f64 = 178.0
+    AdHost.draw_rect(cx.to_f32(), cy.to_f32(), cw.to_f32(), ch.to_f32(), 0.04, 0.05, 0.08, 0.96)
+    AdHost.draw_rect_border(cx.to_f32(), cy.to_f32(), cw.to_f32(), ch.to_f32(), 1.0, 0.20, 0.30, 0.42, 0.92)
+
+    let gx = cx + 44.0
+    let gy = cy + 36.0
+    let cell_sz: f64 = 10.5
+    let step: f64 = 12.6
+
+    host_draw_str((cx + 12.0).to_f32(), (gy + step * 0.0 + 1.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "Mon")
+    host_draw_str((cx + 12.0).to_f32(), (gy + step * 2.0 + 1.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "Wed")
+    host_draw_str((cx + 12.0).to_f32(), (gy + step * 4.0 + 1.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "Fri")
+
+    if act.total_plays > 0 {
+        let prev_m: i32 = -1
+        let last_lbl_x: f64 = -1000.0
+        let wk: u64 = 0
+        while wk < ACT_GRID_WEEKS {
+            let m = activity_month_from_day(act.start_day + wk.to_i32() * 7)
+            if m != prev_m {
+                prev_m = m
+                let mx = gx + wk.to_f64() * step
+                let skip_partial = wk == 0 && activity_month_from_day(act.start_day + 14) != m
+                if !skip_partial && mx >= last_lbl_x + 32.0 && mx + 24.0 <= cx + cw - 8.0 {
+                    host_draw_str(mx.to_f32(), (cy + 16.0).to_f32(), 1.0, 0.60, 0.72, 0.84, 1.0, activity_month_short(m))
+                    last_lbl_x = mx
+                }
+            }
+            let row: u64 = 0
+            while row < 7 {
+                let off = wk * 7 + row
+                let cnt = act.grid[off]
+                let lvl = activity_level(cnt, act.max_day_plays)
+                let (cr, cg, cb) = act_cell_rgb(lvl, acc)
+                let bx = gx + wk.to_f64() * step
+                let by = gy + row.to_f64() * step
+                AdHost.draw_rect(bx.to_f32(), by.to_f32(), cell_sz.to_f32(), cell_sz.to_f32(), cr, cg, cb, 1.0)
+                row += 1
+            }
+            wk += 1
+        }
+    } else {
+        host_draw_str((gx + 160.0).to_f32(), (gy + 34.0).to_f32(), 1.25, 0.54, 0.66, 0.78, 1.0, "NO SESSIONS RECORDED YET")
+    }
+
+    // Legend row
+    let ly = cy + ch - 28.0
+    host_draw_str((cx + 12.0).to_f32(), (ly + 2.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "PEAK DAY: ${act.max_day_plays} PLAYS")
+    host_draw_str((cx + cw - 154.0).to_f32(), (ly + 2.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "LESS")
+    let li: i32 = 0
+    while li <= 4 {
+        let (lr, lg, lb) = act_cell_rgb(li, acc)
+        AdHost.draw_rect((cx + cw - 114.0 + li.to_f64() * 14.0).to_f32(), ly.to_f32(), 11.0, 11.0, lr, lg, lb, 1.0)
+        li += 1
+    }
+    host_draw_str((cx + cw - 40.0).to_f32(), (ly + 2.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "MORE")
+
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 404.0).to_f32(), 1.0, 0.54, 0.66, 0.78, 1.0, "COLOR MATCHES YOUR UI ACCENT (VISUALS TAB)   |   SOURCE: data/sessions/sessions.csv")
+}

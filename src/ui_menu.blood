@@ -498,6 +498,10 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                     return ACT_NONE
                 }
             }
+            if rect_hit(history_activity_btn_rect(p), inp.mx, inp.my) {
+                m.overlay_mode = OVERLAY_ACTIVITY
+                return ACT_NONE
+            }
             for dp in 0..4 {
                 let di = dp.to_i32()
                 if rect_hit(history_diff_pill_rect(p, di), inp.mx, inp.my) {
