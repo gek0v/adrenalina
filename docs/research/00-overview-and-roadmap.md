@@ -89,6 +89,12 @@ flowchart LR
 - **Nivel B — Duelo en vivo *Direct P2P / LAN* (sin servidores propios):** shim WinSock2 UDP mínimo enviando solo paquetes ligeros de estado (`~24 B @ 30–60 Hz`: `t_ms, score, cam_yaw, cam_pitch, target_id, hit_event`) con *hitreg* local sobre la misma `seed` (cero lag en tu input). Funciona directo en LAN o sobre malla privada tipo Tailscale/ZeroTier, con intercambio manual de código de sesión si se juega por internet.
 - **Invariante:** mantiene `adrenalina` 100% *local-first* (sin cuentas, sin matchmaking, sin servidores dedicados ni costes de hosting).
 
+### Fase 11 (Backlog Futuro) — Movimiento de Jugador y Escenarios 3D
+- **Controlador FPS ligero (opt-in por `.admap`):** `WASD` + aceleración/fricción configurable, *counter-strafe*, salto/agacharse y colisiones AABB simples — manteniendo la cámara fija como modo por defecto para escenarios puros de ratón.
+- **Nuevos arquetipos de entrenamiento:** *Strafe Aiming* (mirror/anti-mirror tracking), *Dodge Tracking*, *Movement Clicking* y *angle clearing / peeking* (reutilizando [05b-canonical-aim-scenarios-switching-movement.md](05b-canonical-aim-scenarios-switching-movement.md)).
+- **Extensión `.admap` v2 (para comunidad y agentes IA):** añadir bloques opcionales `player_move=0|1`, `move_speed`, `friction`, `jump_vel`, `gravity` y geometría paramétrica ligera (paredes, columnas, cobertura y zonas de spawn), validada por `scripts/validate_maps.py`.
+- **Telemetría extendida:** incluir `(pos_x, pos_z, vel_x, vel_z, move_flags)` para diagnosticar *dead-zone* / precisión al frenar (*counter-strafe timing*) y sincronización movimiento+mira.
+
 ---
 
 ## Alcance Explícitamente Excluido (por Decisión de Producto)
