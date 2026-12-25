@@ -1,0 +1,106 @@
+namespace adrenalina
+
+/// Single raw mouse input sample captured on a monotonic high-resolution clock (QPC on Windows).
+@derive(Copy)
+pub struct InputSample {
+    pub t_ns: u64
+    pub dx_counts: i32
+    pub dy_counts: i32
+    pub btn_mask: u16
+    pub frame_id: u32
+}
+
+/// 2D angular position or offset in degrees (yaw, pitch).
+@derive(Copy)
+pub struct AngPos {
+    pub yaw: f64
+    pub pitch: f64
+}
+
+/// Signed decomposition of a flick endpoint relative to the target along the initial approach vector.
+/// Positive `along_path_deg` = overshoot; negative = undershoot.
+@derive(Copy)
+pub struct SignedFlickError {
+    pub along_path_deg: f64
+    pub cross_path_deg: f64
+    pub radial_deg: f64
+}
+
+/// Computes signed overshoot/undershoot (along-path) and lateral error (cross-path).
+pub fn decompose_flick_error(start: AngPos, target: AngPos, actual: AngPos) -> SignedFlickError {
+    let dir_x = target.yaw - start.yaw
+    let dir_y = target.pitch - start.pitch
+    let dist = std.f64.hypot(dir_x, dir_y)
+    let err_x = actual.yaw - target.yaw
+    let err_y = actual.pitch - target.pitch
+    let radial = std.f64.hypot(err_x, err_y)
+    if dist <= 0.000001 {
+        return SignedFlickError { along_path_deg: radial, cross_path_deg: 0.0, radial_deg: radial }
+    }
+    let ux = dir_x / dist
+    let uy = dir_y / dist
+    let along = err_x * ux + err_y * uy
+    let cross = err_x * (-uy) + err_y * ux
+    SignedFlickError { along_path_deg: along, cross_path_deg: cross, radial_deg: radial }
+}
+
+/// Trajectory efficiency = actual_path_length / ideal_straight_length (1.0 is perfectly straight).
+pub fn path_efficiency(path: [AngPos]) -> f64 {
+    if path.len() < 2 {
+        return 1.0
+    }
+    let first = path[0]
+    let last = path[path.len() - 1]
+    let ideal = std.f64.hypot(last.yaw - first.yaw, last.pitch - first.pitch)
+    if ideal <= 0.000001 {
+        return 1.0
+    }
+    let total: f64 = 0.0
+    for i in 1..path.len() {
+        let a = path[i - 1]
+        let b = path[i]
+        total += std.f64.hypot(b.yaw - a.yaw, b.pitch - a.pitch)
+    }
+    total / ideal
+}
+
+/// Counts angular speed peaks above `min_speed_deg_s` to separate primary vs corrective submovements.
+pub fn count_velocity_peaks(speeds_deg_s: [f64], min_speed_deg_s: f64) -> u64 {
+    if speeds_deg_s.len() < 3 {
+        if speeds_deg_s.len() == 1 && speeds_deg_s[0] >= min_speed_deg_s {
+            return 1
+        }
+        return 0
+    }
+    let peaks: u64 = 0
+    for i in 1..(speeds_deg_s.len() - 1) {
+        let prev = speeds_deg_s[i - 1]
+        let curr = speeds_deg_s[i]
+        let next = speeds_deg_s[i + 1]
+        if curr >= min_speed_deg_s && curr > prev && curr >= next {
+            peaks += 1
+        }
+    }
+    peaks
+}
+
+/// Computes angular tracking RMSE in degrees across paired camera and target samples.
+pub fn tracking_rmse_deg(camera: [AngPos], target: [AngPos]) -> f64 requires camera.len() == target.len() {
+    if camera.len() == 0 {
+        return 0.0
+    }
+    let sum_sq: f64 = 0.0
+    for i in 0..camera.len() {
+        let dy = camera[i].yaw - target[i].yaw
+        let dp = camera[i].pitch - target[i].pitch
+        sum_sq += dy * dy + dp * dp
+    }
+    std.f64.sqrt(sum_sq / camera.len().to_f64())
+}
+
+/// Computes Reaction Time and Movement Time (in milliseconds) from spawn, movement onset, and click timestamps.
+pub fn split_rt_mt_ms(spawn_ns: u64, onset_ns: u64, click_ns: u64) -> (f64, f64) requires onset_ns >= spawn_ns && click_ns >= onset_ns {
+    let rt_ms = (onset_ns - spawn_ns).to_f64() / 1000000.0
+    let mt_ms = (click_ns - onset_ns).to_f64() / 1000000.0
+    (rt_ms, mt_ms)
+}

@@ -1,20 +1,27 @@
-# aim-coach-ml
+# adrenalina
 
-AI-driven FPS aim trainer focused on high-frequency raw mouse telemetry, kinematic defect diagnosis, adaptive curriculum learning, and exact cross-game `cm/360` sensitivity matching.
+Entrenador de puntería para FPS en **Windows** escrito desde cero en **Blood** (`0.0.22`), orientado a telemetría de ratón de alta frecuencia (1000–8000 Hz), diagnóstico cinemático, currículo adaptativo con ML/IA y conversión exacta `cm/360`.
 
-> Status: **Pre-build Deep Research & Architecture** (nombre provisional del proyecto).
+> Nombre del proyecto: **`adrenalina`** (registrado en T3 Code como `adrenalina`; carpeta actual `aim-coach-ml`).  
+> Estado: **Fase 1 — Core Blood (`sensitivity` + `kinematics`) + Deep Research completado**.
 
-## Documentation
+## Documentación
 
-- [AGENTS.md](AGENTS.md) — Repo router, gates, and conventions (`pstack`).
-- [Research Overview & Roadmap](docs/research/00-overview-and-roadmap.md) — Synthesis, recommendation, MVP phases, and open decisions.
-- [01 — Platform, Engine & Input Latency](docs/research/01-platform-and-engine.md) — Web vs Unity vs Unreal vs Godot 4 vs Custom Rust (`SDL3` + `wgpu` + Win32 Raw Input).
-- [02 — Telemetry, Kinematics & ML Coaching](docs/research/02-telemetry-and-ml.md) — Recording schema, SPARC/jerk/submovements, Voltaic taxonomy, and tiered ML curriculum.
-- [03 — Sensitivity & cm/360 Conversion Math](docs/research/03-sensitivity-and-cm360.md) — Exact formulas, verified yaw constants, MDM/focal-length ADS scaling, and preset schema.
-- [decisions.tsv](agents/decisions.tsv) — Architecture and rule audit trail.
+- [AGENTS.md](AGENTS.md) — Router del repo, gates y convenciones (`pstack` + `Blood`).
+- [00 — Resumen y Hoja de Ruta](docs/research/00-overview-and-roadmap.md)
+- [01 — Plataforma, Motor y Latencia](docs/research/01-platform-and-engine.md)
+- [02 — Telemetría, Cinemática y ML](docs/research/02-telemetry-and-ml.md)
+- [03 — Sensibilidad y `cm/360`](docs/research/03-sensitivity-and-cm360.md)
+- [04 — Arquitectura Windows en Blood](docs/research/04-blood-windows-architecture.md)
+- [decisions.tsv](agents/decisions.tsv) — Registro de decisiones arquitectónicas.
 
-## Verification
+## Comandos
 
 ```powershell
+# Gate completo (pstack static + tests Python + blood check/test/lint/build)
 powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope full
+
+# Ciclo rápido de Blood
+blood test
+blood run adrenalina.main
 ```

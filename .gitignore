@@ -20,7 +20,8 @@ data/sessions/
 *.parquet
 *.onnx
 
-# Rust / builds (future)
+# Blood store & builds
+.blood/
 target/
 dist/
 build/

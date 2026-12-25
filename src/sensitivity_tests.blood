@@ -1,0 +1,52 @@
+namespace adrenalina
+
+fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "cm_per_360 verified game presets at 800 dpi" {
+    assert approx_eq(cm_per_360_from_game(Game.Valorant, 800.0, 0.4), 40.82, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.Cs2, 800.0, 1.0), 51.95, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.ApexLegends, 800.0, 1.0), 51.95, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.Overwatch2, 800.0, 4.24), 40.84, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.CallOfDuty, 800.0, 4.24), 40.84, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.RainbowSixSiege, 800.0, 5.0), 39.90, 0.02)
+    assert approx_eq(cm_per_360_from_game(Game.Fortnite, 800.0, 10.0), 20.57, 0.02)
+}
+
+test "r6 custom multiplier unit matches equivalent default" {
+    let default_cm = cm_per_360_r6(800.0, 5.0, 0.02)
+    let fine_cm = cm_per_360_r6(800.0, 50.0, 0.002)
+    assert approx_eq(default_cm, fine_cm, 0.0001)
+}
+
+test "round trip game sens conversion" {
+    let val_cm = cm_per_360_from_game(Game.Valorant, 800.0, 0.4)
+    let ow_sens = convert_sens(Game.Valorant, 0.4, Game.Overwatch2)
+    let ow_cm = cm_per_360_from_game(Game.Overwatch2, 800.0, ow_sens)
+    assert approx_eq(val_cm, ow_cm, 0.0001)
+    let back = game_sens_from_cm_per_360(Game.Valorant, 800.0, val_cm)
+    assert approx_eq(back, 0.4, 0.0001)
+}
+
+test "counts_to_deg completes full 360 turn" {
+    let p = SensitivityProfile { dpi_calibrated: 800.0, cm_per_360: 40.0, y_x_ratio: 1.0 }
+    let counts_for_360: f64 = (800.0 * 40.0) / 2.54
+    let (dyaw, dpitch) = counts_to_deg(p, counts_for_360.to_i32(), 0)
+    assert approx_eq(dyaw, 360.0, 0.05)
+    assert dpitch == 0.0
+}
+
+test "dpi calibration and fov mdm scaling" {
+    let real_dpi = calibrate_dpi(3150.0, 10.0)
+    assert approx_eq(real_dpi, 800.1, 0.2)
+
+    let vfov_val = hfov_to_vfov_deg(103.0, 16.0 / 9.0)
+    assert approx_eq(vfov_val, 70.53, 0.05)
+
+    let focal = mdm_multiplier(103.0, 51.5, 0.0)
+    assert focal > 0.3 && focal < 0.5
+    let edge = mdm_multiplier(103.0, 51.5, 1.0)
+    assert edge > focal && edge < 0.6
+    assert approx_eq(mdm_multiplier(103.0, 103.0, 0.0), 1.0, 0.0001)
+}

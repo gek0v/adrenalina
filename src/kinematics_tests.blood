@@ -1,0 +1,52 @@
+namespace adrenalina
+
+fn kin_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "decompose_flick_error distinguishes overshoot undershoot and lateral offset" {
+    let start = AngPos { yaw: 0.0, pitch: 0.0 }
+    let target = AngPos { yaw: 10.0, pitch: 0.0 }
+
+    let over = decompose_flick_error(start, target, AngPos { yaw: 12.0, pitch: 0.0 })
+    assert kin_approx_eq(over.along_path_deg, 2.0, 0.0001)
+    assert kin_approx_eq(over.cross_path_deg, 0.0, 0.0001)
+    assert kin_approx_eq(over.radial_deg, 2.0, 0.0001)
+
+    let under_up = decompose_flick_error(start, target, AngPos { yaw: 8.5, pitch: 1.0 })
+    assert kin_approx_eq(under_up.along_path_deg, -1.5, 0.0001)
+    assert kin_approx_eq(under_up.cross_path_deg, 1.0, 0.0001)
+}
+
+test "path_efficiency reports 1.0 for straight line and higher for curved path" {
+    let straight = [
+        AngPos { yaw: 0.0, pitch: 0.0 },
+        AngPos { yaw: 5.0, pitch: 0.0 },
+        AngPos { yaw: 10.0, pitch: 0.0 },
+    ]
+    assert kin_approx_eq(path_efficiency(straight), 1.0, 0.0001)
+
+    let bent = [
+        AngPos { yaw: 0.0, pitch: 0.0 },
+        AngPos { yaw: 0.0, pitch: 10.0 },
+        AngPos { yaw: 10.0, pitch: 10.0 },
+    ]
+    assert kin_approx_eq(path_efficiency(bent), std.f64.sqrt(2.0), 0.001)
+}
+
+test "count_velocity_peaks detects primary plus corrective submovement" {
+    let speeds: Vec<f64> = [0.0, 40.0, 180.0, 90.0, 20.0, 45.0, 10.0, 0.0]
+    assert count_velocity_peaks(speeds, 15.0) == 2
+    assert count_velocity_peaks(speeds, 100.0) == 1
+}
+
+test "tracking_rmse_deg and split_rt_mt_ms" {
+    let cam = [AngPos { yaw: 0.0, pitch: 0.0 }, AngPos { yaw: 3.0, pitch: 4.0 }]
+    let tgt = [AngPos { yaw: 0.0, pitch: 0.0 }, AngPos { yaw: 0.0, pitch: 0.0 }]
+    let rmse = tracking_rmse_deg(cam, tgt)
+    assert kin_approx_eq(rmse, std.f64.sqrt(12.5), 0.0001)
+
+    let (rt, mt) = split_rt_mt_ms(100000000, 285000000, 510000000)
+    assert kin_approx_eq(rt, 185.0, 0.0001)
+    assert kin_approx_eq(mt, 225.0, 0.0001)
+}

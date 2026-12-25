@@ -1,0 +1,68 @@
+namespace adrenalina
+
+fn format_fixed2(val: f64) -> str {
+    let scaled = (val * 100.0 + 0.5).to_i64()
+    let whole = scaled / 100
+    let frac = scaled % 100
+    let pad = if frac < 10 { "0" } else { "" }
+    "$whole.$pad$frac"
+}
+
+fn format_preset_line(game: Game, dpi: f64, sens: f64) -> str {
+    let cm = cm_per_360_from_game(game, dpi, sens)
+    "  - ${game_name(game)}: sens $sens @ $dpi DPI -> ${format_fixed2(cm)} cm/360\n"
+}
+
+pub fn banner() -> str {
+    let out = "adrenalina v0.1.0 (Blood 0.0.22, Windows-only)\n"
+    out.push("Core modules: sensitivity (cm/360 + MDM + DPI), kinematics (flick + tracking)\n")
+    out.push("Reference presets (800 DPI):\n")
+    out.push(format_preset_line(Game.Valorant, 800.0, 0.4))
+    out.push(format_preset_line(Game.Cs2, 800.0, 1.0))
+    out.push(format_preset_line(Game.Overwatch2, 800.0, 4.24))
+    out.push(format_preset_line(Game.RainbowSixSiege, 800.0, 5.0))
+    out.push(format_preset_line(Game.Fortnite, 800.0, 10.0))
+
+    let r6_fine = cm_per_360_r6(800.0, 50.0, 0.002)
+    let ow_eq = convert_sens(Game.Valorant, 0.4, Game.Overwatch2)
+    let val_back = game_sens_from_cm_per_360(Game.Valorant, 800.0, 40.82)
+    let prof = SensitivityProfile { dpi_calibrated: calibrate_dpi(3150.0, 10.0), cm_per_360: 40.82, y_x_ratio: 1.0 }
+    let (step_yaw, _step_pitch) = counts_to_deg(prof, 100, 0)
+    let vfov = hfov_to_vfov_deg(103.0, 16.0 / 9.0)
+    let mdm0 = mdm_multiplier(103.0, 51.5, 0.0)
+    out.push("Sensitivity checks:\n")
+    out.push("  - R6 fine (50 x 0.002): ${format_fixed2(r6_fine)} cm/360 | OW2 eq to Val 0.4: ${format_fixed2(ow_eq)} | Val @ 40.82cm: ${format_fixed2(val_back)}\n")
+    out.push("  - Calib DPI (3150/10cm): ${format_fixed2(prof.dpi_calibrated)} | 100 counts -> ${format_fixed2(step_yaw)} deg | 103 HFOV -> ${format_fixed2(vfov)} VFOV | MDM0%: ${format_fixed2(mdm0)}\n")
+
+    let path = [
+        AngPos { yaw: 0.0, pitch: 0.0 },
+        AngPos { yaw: 6.0, pitch: 0.2 },
+        AngPos { yaw: 11.2, pitch: 0.0 },
+    ]
+    let target = [
+        AngPos { yaw: 10.0, pitch: 0.0 },
+        AngPos { yaw: 10.0, pitch: 0.0 },
+        AngPos { yaw: 10.0, pitch: 0.0 },
+    ]
+    let speeds: Vec<f64> = [0.0, 60.0, 190.0, 70.0, 25.0, 55.0, 5.0, 0.0]
+    let err = decompose_flick_error(path[0], target[2], path[2])
+    let eff = path_efficiency(path)
+    let peaks = count_velocity_peaks(speeds, 15.0)
+    let rmse = tracking_rmse_deg(path, target)
+    let (rt_ms, mt_ms) = split_rt_mt_ms(0, 185000000, 410000000)
+    out.push("Kinematics smoke check:\n")
+    out.push("  - Flick overshoot: ${format_fixed2(err.along_path_deg)} deg | eff: ${format_fixed2(eff)} | peaks: $peaks | rmse: ${format_fixed2(rmse)} deg | RT/MT: ${format_fixed2(rt_ms)}/${format_fixed2(mt_ms)} ms\n")
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(banner())?
+}
+
+test "banner includes core games" {
+    let b = banner()
+    assert b.contains("adrenalina v0.1.0")
+    assert b.contains("Valorant")
+    assert b.contains("40.82 cm/360")
+    assert b.contains("39.90 cm/360")
+}

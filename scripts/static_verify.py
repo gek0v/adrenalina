@@ -14,6 +14,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 IGNORE_DIRS = {
     ".git",
+    ".blood",
     "node_modules",
     "target",
     ".venv",
@@ -24,6 +25,9 @@ IGNORE_DIRS = {
 }
 
 TEXT_EXTENSIONS = {
+    ".blood",
+    ".c",
+    ".h",
     ".py",
     ".ps1",
     ".sh",

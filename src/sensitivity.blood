@@ -1,0 +1,108 @@
+namespace adrenalina
+
+/// Degrees * cm/inch = 360.0 * 2.54
+pub const CM_PER_360_NUMERATOR: f64 = 914.4
+pub const INCH_TO_CM: f64 = 2.54
+pub const R6_DEFAULT_MULTIPLIER_UNIT: f64 = 0.02
+
+@derive(Copy, Eq)
+pub enum Game {
+    Valorant
+    Cs2
+    ApexLegends
+    Overwatch2
+    CallOfDuty
+    RainbowSixSiege
+    Fortnite
+}
+
+@derive(Copy)
+pub struct SensitivityProfile {
+    pub dpi_calibrated: f64
+    pub cm_per_360: f64
+    pub y_x_ratio: f64
+}
+
+pub fn game_name(game: Game) -> str {
+    match game {
+        Game.Valorant => "Valorant"
+        Game.Cs2 => "Counter-Strike 2"
+        Game.ApexLegends => "Apex Legends"
+        Game.Overwatch2 => "Overwatch 2"
+        Game.CallOfDuty => "Call of Duty"
+        Game.RainbowSixSiege => "Rainbow Six Siege"
+        Game.Fortnite => "Fortnite"
+    }
+}
+
+/// Yaw degrees per mouse count per 1.0 unit of in-game sensitivity (default config).
+pub fn game_yaw(game: Game) -> f64 {
+    match game {
+        Game.Valorant => 0.07
+        Game.Cs2 => 0.022
+        Game.ApexLegends => 0.022
+        Game.Overwatch2 => 0.0066
+        Game.CallOfDuty => 0.0066
+        Game.RainbowSixSiege => (180.0 / std.f64.PI) * 0.0001
+        Game.Fortnite => 0.00555555556
+    }
+}
+
+pub fn cm_per_360_from_game(game: Game, dpi: f64, sens: f64) -> f64 requires dpi > 0.0 && sens > 0.0 {
+    CM_PER_360_NUMERATOR / (dpi * sens * game_yaw(game))
+}
+
+/// Rainbow Six Siege helper supporting custom `MouseSensitivityMultiplierUnit` from GameSettings.ini.
+pub fn cm_per_360_r6(dpi: f64, slider: f64, multiplier_unit: f64) -> f64 requires dpi > 0.0 && slider > 0.0 && multiplier_unit > 0.0 {
+    let eff_scale = multiplier_unit / R6_DEFAULT_MULTIPLIER_UNIT
+    CM_PER_360_NUMERATOR / (dpi * slider * eff_scale * game_yaw(Game.RainbowSixSiege))
+}
+
+pub fn game_sens_from_cm_per_360(game: Game, dpi: f64, cm_360: f64) -> f64 requires dpi > 0.0 && cm_360 > 0.0 {
+    CM_PER_360_NUMERATOR / (dpi * cm_360 * game_yaw(game))
+}
+
+pub fn convert_sens(from_game: Game, from_sens: f64, to_game: Game) -> f64 requires from_sens > 0.0 {
+    (from_sens * game_yaw(from_game)) / game_yaw(to_game)
+}
+
+/// Converts raw sensor counts into degrees of camera rotation (yaw, pitch) for a profile.
+pub fn counts_to_deg(profile: SensitivityProfile, dx_counts: i32, dy_counts: i32) -> (f64, f64) requires profile.dpi_calibrated > 0.0 && profile.cm_per_360 > 0.0 {
+    let deg_per_count = CM_PER_360_NUMERATOR / (profile.dpi_calibrated * profile.cm_per_360)
+    let dyaw = dx_counts.to_f64() * deg_per_count
+    let dpitch = dy_counts.to_f64() * deg_per_count * profile.y_x_ratio
+    (dyaw, dpitch)
+}
+
+/// Computes true calibrated DPI from a measured physical swipe distance in centimeters.
+pub fn calibrate_dpi(counts_measured: f64, physical_cm: f64) -> f64 requires counts_measured > 0.0 && physical_cm > 0.0 {
+    (counts_measured * INCH_TO_CM) / physical_cm
+}
+
+/// Converts degrees to radians.
+pub fn deg_to_rad(deg: f64) -> f64 {
+    deg * (std.f64.PI / 180.0)
+}
+
+/// Converts radians to degrees.
+pub fn rad_to_deg(rad: f64) -> f64 {
+    rad * (180.0 / std.f64.PI)
+}
+
+/// Converts horizontal FOV (deg) to vertical FOV (deg) for a given aspect ratio (e.g., 16.0 / 9.0).
+pub fn hfov_to_vfov_deg(hfov_deg: f64, aspect_ratio: f64) -> f64 requires hfov_deg > 0.0 && hfov_deg < 180.0 && aspect_ratio > 0.0 {
+    let half_h = deg_to_rad(hfov_deg * 0.5)
+    rad_to_deg(2.0 * std.f64.atan(std.f64.tan(half_h) / aspect_ratio))
+}
+
+/// Monitor Distance Matching (MDM) ADS sensitivity multiplier.
+/// When `coeff_p == 0.0`, computes exact 0% MDM (Focal Length Scaling).
+pub fn mdm_multiplier(base_fov_deg: f64, zoom_fov_deg: f64, coeff_p: f64) -> f64 requires base_fov_deg > 0.0 && base_fov_deg < 180.0 && zoom_fov_deg > 0.0 && zoom_fov_deg < 180.0 && coeff_p >= 0.0 {
+    let tan_base = std.f64.tan(deg_to_rad(base_fov_deg * 0.5))
+    let tan_zoom = std.f64.tan(deg_to_rad(zoom_fov_deg * 0.5))
+    if coeff_p == 0.0 {
+        return tan_zoom / tan_base
+    }
+    let scale = coeff_p * 0.5
+    std.f64.atan(scale * tan_zoom) / std.f64.atan(scale * tan_base)
+}

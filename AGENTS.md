@@ -1,35 +1,37 @@
-# AGENTS.md — aim-coach-ml
+# AGENTS.md — adrenalina
 
-Short router for this repository (`pstack`). Keep this file `<= 60` lines and `<= 4,500` bytes.
+Short router for this repository (`pstack` + `Blood 0.0.22`). Keep `<= 60` lines and `<= 4,500` bytes.
 
 ## Project Scope
-- Local-first FPS aim trainer with high-frequency raw mouse telemetry, kinematic defect diagnosis, adaptive ML curriculum, and exact `cm/360` cross-game sensitivity conversion.
-- Current phase: **Pre-build Deep Research** (engine selection pending user decision).
+- **Windows-only** FPS aim trainer built from scratch in **Blood** (`adrenalina`).
+- High-frequency raw mouse telemetry (1k-8kHz), kinematic defect diagnosis, adaptive ML curriculum, and exact `cm/360` cross-game sensitivity conversion.
+- Current phase: **Phase 1 — Pure Blood core (`sensitivity`, `kinematics`) + CLI smoke binary**.
 
 ## Key Documents
 - Overview & roadmap: `docs/research/00-overview-and-roadmap.md`
 - Engine & input latency: `docs/research/01-platform-and-engine.md`
 - Telemetry & ML coaching: `docs/research/02-telemetry-and-ml.md`
 - Sensitivity & `cm/360` math: `docs/research/03-sensitivity-and-cm360.md`
+- Blood Windows architecture: `docs/research/04-blood-windows-architecture.md`
 - Decision audit trail: `agents/decisions.tsv`
 
 ## Verification Gates
-- Fast gate (changed files): `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope changed`
-- Full gate (CI & before closing a task): `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope full`
-- Static verifier alone: `python scripts/static_verify.py`
-- Static verifier tests: `python -m unittest discover -s tests -p "test_*.py" -v`
+- Fast gate: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope changed`
+- Full gate: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope full`
+- Blood inner loop: `blood test`
+- Blood finish gate: `blood check`, `blood lint`, `blood build adrenalina.main -o build/adrenalina.exe`
 - Git hook setup: `git config core.hooksPath .githooks`
 
 ## Invariants & Hard Constraints
-- Every new source/doc file must stay `<= 600` LOC (split cleanly before exceeding).
+- Every new source/doc file must stay `<= 600` LOC.
 - Zero secrets or `.env` files committed.
-- Never alter sensitivity constants in docs/presets without verifying `cm/360 = 914.4 / (DPI * sens * yaw)` against a known game reference value.
-- All timestamps for raw input telemetry must come from a monotonic high-resolution clock (`QPC` on Windows, `performance.now()` only as web fallback).
+- Never alter game yaw constants without matching unit tests against `cm/360 = 914.4 / (DPI * sens * yaw)`.
+- All raw input timestamps must use a monotonic high-res clock (`QPC` on Windows).
 - Record architectural decisions and defect-to-rule guards in `agents/decisions.tsv`.
+- Use Blood `v0.0.22` syntax (`pub`/`priv`, `//` comments only, no trailing `;`, sibling `*_tests.blood`).
 
-## Ownership Lanes (Future Fan-Out)
-- `engine/` — Windowing, raw input capture, renderer, fixed-latency loop.
-- `telemetry/` — Binary event ring buffer, session serialization, kinematic feature extraction.
-- `ml/` — Offline training, ONNX export, defect classifier, adaptive curriculum scheduler.
-- `sensitivity/` — `cm/360`, yaw/pitch game database, FOV/MDM scaling, DPI calibration.
-- `docs/` — Technical specifications, research briefs, and user guides.
+## Ownership Lanes
+- `src/` — Blood core (`sensitivity`, `kinematics`, scenarios, `main`).
+- `ffi/` — Thin Win32 C shim (`GetRawInputBuffer`, `QPC`, D3D11/DXGI flip-model; Phase 2).
+- `ml/` — Offline ML training scripts & ONNX export (future).
+- `docs/` — Technical specs & research briefs.
