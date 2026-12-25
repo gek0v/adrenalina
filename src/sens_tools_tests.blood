@@ -22,11 +22,12 @@ test "dpi calibrator start add finish and drift reporting" {
     assert !cal.active
     assert !cal.has_result
 
-    // Valid swipe: 1600 + abs(-1550) = 3150 counts over 10 cm ~= 800.1 DPI
+    // Clean unidirectional swipe: 1600 + 1550 = 3150 net counts over 10 cm ~= 800.1 DPI
     dpi_calib_start(mut cal, 10.0)
     dpi_calib_add_dx(mut cal, 1600)
-    dpi_calib_add_dx(mut cal, -1550)
+    dpi_calib_add_dx(mut cal, 1550)
     assert cal.accum_counts == 3150
+    assert sens_approx_eq(dpi_calib_backtrack_ratio(cal), 0.0, 0.0001)
     let dpi = dpi_calib_finish(mut cal, 800.0)
     assert cal.has_result
     assert !cal.active
@@ -34,6 +35,20 @@ test "dpi calibrator start add finish and drift reporting" {
     assert sens_approx_eq(dpi, 800.1, 0.2)
     assert cal.status_msg.contains("800.1")
     assert cal.status_msg.contains("%")
+    assert !cal.status_msg.contains("noisy")
+
+    // Signed net displacement cancels backtrack and flags noisy drag (> 12%)
+    dpi_calib_start(mut cal, 10.0)
+    dpi_calib_add_dx(mut cal, 4000)
+    dpi_calib_add_dx(mut cal, -850)
+    assert sens_approx_eq(cal.net_dx, 3150.0, 0.001)
+    assert sens_approx_eq(cal.total_abs_dx, 4850.0, 0.001)
+    assert cal.accum_counts == 3150
+    let bt = dpi_calib_backtrack_ratio(cal)
+    assert bt > 0.34 && bt < 0.36
+    let dpi_noisy = dpi_calib_finish(mut cal, 800.0)
+    assert sens_approx_eq(dpi_noisy, calibrate_dpi(3150.0, 10.0), 0.001)
+    assert cal.status_msg.contains("noisy drag!")
 }
 
 test "dpi calibrator supports 20cm and 30cm presets" {
@@ -49,7 +64,7 @@ test "dpi calibrator supports 20cm and 30cm presets" {
     assert sens_approx_eq(dpi30, calibrate_dpi(9449.0, 30.0), 0.001)
 }
 
-test "sensitivity sweep band math and anti-placebo winner selection" {
+test "sensitivity sweep band math SE significance and negative metrics" {
     let sw = sweep_new(40.0)
     assert sens_approx_eq(sweep_band_cm360(sw, 0), 35.2, 0.001)
     assert sens_approx_eq(sweep_band_cm360(sw, 1), 40.0, 0.001)
@@ -61,22 +76,56 @@ test "sensitivity sweep band math and anti-placebo winner selection" {
     let (inc_band, _inc_msg) = sweep_best_band(sw)
     assert inc_band == -1
 
-    // Single run per band warns low confidence
+    // Fewer than 3 runs/band warns NEED MORE RUNS
     sweep_record(mut sw, 2, 95.0)
+    assert sweep_band_se(sw, 2) == 0.0
     let (win1, msg1) = sweep_best_band(sw)
     assert win1 == 2
-    assert msg1.contains("LOW CONF")
+    assert msg1.contains("NEED MORE RUNS")
 
-    // Multiple runs per band with clear margin declares WINNER
+    // 3 runs/band with clear margin (> 1.96 * SE_comb) declares WINNER
+    sweep_record(mut sw, 0, 83.0)
     sweep_record(mut sw, 0, 84.0)
     sweep_record(mut sw, 1, 87.0)
+    sweep_record(mut sw, 1, 87.5)
+    sweep_record(mut sw, 2, 95.5)
     sweep_record(mut sw, 2, 96.0)
     assert sens_approx_eq(sweep_band_mean(sw, 0), 83.0, 0.001)
     assert sens_approx_eq(sweep_band_mean(sw, 1), 87.5, 0.001)
     assert sens_approx_eq(sweep_band_mean(sw, 2), 95.5, 0.001)
+    assert sweep_band_se(sw, 0) > 0.0
     let (win2, msg2) = sweep_best_band(sw)
     assert win2 == 2
     assert msg2.contains("WINNER")
+
+    // High variance overlapping bands return INCONCLUSIVE
+    let noisy = sweep_new(40.0)
+    sweep_record(mut noisy, 0, 70.0)
+    sweep_record(mut noisy, 0, 90.0)
+    sweep_record(mut noisy, 0, 110.0)
+    sweep_record(mut noisy, 1, 72.0)
+    sweep_record(mut noisy, 1, 92.0)
+    sweep_record(mut noisy, 1, 112.0)
+    sweep_record(mut noisy, 2, 68.0)
+    sweep_record(mut noisy, 2, 88.0)
+    sweep_record(mut noisy, 2, 108.0)
+    let (_win_n, msg_n) = sweep_best_band(noisy)
+    assert msg_n.contains("INCONCLUSIVE")
+
+    // Negative metrics (e.g., SPARC / LDLJ) handled without division by zero/negative
+    let neg = sweep_new(40.0)
+    sweep_record(mut neg, 0, -4.5)
+    sweep_record(mut neg, 0, -4.4)
+    sweep_record(mut neg, 0, -4.6)
+    sweep_record(mut neg, 1, -2.1)
+    sweep_record(mut neg, 1, -2.0)
+    sweep_record(mut neg, 1, -2.2)
+    sweep_record(mut neg, 2, -3.5)
+    sweep_record(mut neg, 2, -3.4)
+    sweep_record(mut neg, 2, -3.6)
+    let (win_neg, msg_neg) = sweep_best_band(neg)
+    assert win_neg == 1
+    assert msg_neg.contains("WINNER")
 }
 
 test "temp training sensitivity applies offset and auto-reverts" {
@@ -101,12 +150,17 @@ test "temp training sensitivity applies offset and auto-reverts" {
     assert ts.mode == 0
     assert sens_approx_eq(train_sens_effective_cm360(ts, 40.0), 40.0, 0.001)
 
-    // Mode 2: DECISIVE -10% (anti-undershoot) => 1.11x cm/360
+    // Mode 2: DECISIVE -10% (anti-undershoot) => base / 0.90 cm/360
     train_sens_activate(mut ts, 2, 1, 50.0)
-    assert sens_approx_eq(train_sens_effective_cm360(ts, 50.0), 55.5, 0.001)
+    assert sens_approx_eq(train_sens_effective_cm360(ts, 50.0), 50.0 / 0.90, 0.001)
     let rev3 = train_sens_on_round_done(mut ts)
     assert rev3
     assert !ts.enabled
+}
+
+test "sens_pad_max_cm360 enforces anti-snail limit" {
+    assert sens_approx_eq(sens_pad_max_cm360(45.0), 81.0, 0.001)
+    assert sens_approx_eq(sens_pad_max_cm360(4.0), 10.0, 0.001)
 }
 
 test "ads_sens_preview reuses mdm_multiplier and accel labels match spec" {

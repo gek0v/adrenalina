@@ -49,6 +49,12 @@ test "dpi calibration and fov mdm scaling" {
     let edge = mdm_multiplier(103.0, 51.5, 1.0)
     assert edge > focal && edge < 0.6
     assert approx_eq(mdm_multiplier(103.0, 103.0, 0.0), 1.0, 0.0001)
+
+    // Exact 16:9 VFOV 70.53 -> 35.0 HFOV MDM verification (no coeff_p / 2 bug)
+    let h_base = vfov_to_hfov_deg(70.53, 16.0 / 9.0)
+    let h_zoom = vfov_to_hfov_deg(35.0, 16.0 / 9.0)
+    assert approx_eq(mdm_multiplier(h_base, h_zoom, 0.0), 0.4459, 0.002)
+    assert approx_eq(mdm_multiplier(h_base, h_zoom, 1.0), 0.5684, 0.002)
 }
 
 test "game_fov_to_vfov_deg matches verified game conventions" {

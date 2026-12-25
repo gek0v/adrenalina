@@ -101,11 +101,10 @@ pub fn hfov_to_vfov_deg(hfov_deg: f64, aspect_ratio: f64) -> f64 requires hfov_d
 pub fn mdm_multiplier(base_fov_deg: f64, zoom_fov_deg: f64, coeff_p: f64) -> f64 requires base_fov_deg > 0.0 && base_fov_deg < 180.0 && zoom_fov_deg > 0.0 && zoom_fov_deg < 180.0 && coeff_p >= 0.0 {
     let tan_base = std.f64.tan(deg_to_rad(base_fov_deg * 0.5))
     let tan_zoom = std.f64.tan(deg_to_rad(zoom_fov_deg * 0.5))
-    if coeff_p == 0.0 {
+    if coeff_p <= 0.0 {
         return tan_zoom / tan_base
     }
-    let scale = coeff_p * 0.5
-    std.f64.atan(scale * tan_zoom) / std.f64.atan(scale * tan_base)
+    std.f64.atan(coeff_p * tan_zoom) / std.f64.atan(coeff_p * tan_base)
 }
 
 /// Maps a menu index (`0..6`) to a `Game`, clamping invalid indices to `Valorant`.

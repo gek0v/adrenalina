@@ -337,9 +337,9 @@ priv fn draw_coach_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
 
 priv fn draw_sens_tools_overlay(cfg: AppConfig, ex: OverlayExtras, acc: Rgb, sw: f64, sh: f64, p: UiRect) needs { AdHost } {
     let base_cm = config_cm_per_360(cfg)
-    let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
+    let aspect = if sw > 1.0 && sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
     let vfov = config_vfov_deg(cfg, aspect)
-    ov_shell(p, "SENS TOOLS  (DPI / MDM / A-B)", "BASE: ${format_fixed(base_cm, 2)} cm/360   NOMINAL DPI: ${format_fixed(cfg.dpi, 0)}", acc)
+    ov_shell(p, "SENS TOOLS  (DPI / MDM / A-B)", "BASE: ${format_fixed(base_cm, 2)} cm/360   DPI: ${format_fixed(cfg.dpi, 0)}   PAD MAX(45cm): ${format_fixed(sens_pad_max_cm360(45.0), 0)}cm", acc)
 
     // Section 1: Physical DPI calibrator
     AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 72.0).to_f32(), (p.w - 44.0).to_f32(), 108.0, 0.04, 0.06, 0.09, 0.96)
@@ -355,14 +355,18 @@ priv fn draw_sens_tools_overlay(cfg: AppConfig, ex: OverlayExtras, acc: Rgb, sw:
     if ex.dpi_calib.has_result {
         ov_btn(p.x + 462.0, p.y + 112.0, 128.0, 28.0, "APPLY DPI", false, acc)
     }
-    host_draw_str((p.x + 36.0).to_f32(), (p.y + 154.0).to_f32(), 1.0, 0.68, 0.84, 0.96, 1.0, "COUNTS: ${ex.dpi_calib.accum_counts}   ${ex.dpi_calib.status_msg}")
+    let bt_pct = dpi_calib_backtrack_ratio(ex.dpi_calib) * 100.0
+    let (cr, cg, cb): (f32, f32, f32) = if bt_pct > 12.0 { (1.0, 0.72, 0.24) } else { (0.68, 0.84, 0.96) }
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 154.0).to_f32(), 1.0, cr, cg, cb, 1.0, "NET: ${ex.dpi_calib.accum_counts}  BT: ${format_fixed(bt_pct, 1)}%  ${ex.dpi_calib.status_msg}")
 
-    // Section 2: MDM / ADS scaling
+    // Section 2: MDM / ADS scaling (converted to HFOV)
     let zvfov = zoom_vfov_from_idx(ex.mdm_zoom_idx)
-    let (mult, zcm) = ads_sens_preview(base_cm, vfov, zvfov, ex.mdm_coeff)
+    let hfov = vfov_to_hfov_deg(vfov, aspect)
+    let zhfov = vfov_to_hfov_deg(zvfov, aspect)
+    let (mult, zcm) = ads_sens_preview(base_cm, hfov, zhfov, ex.mdm_coeff)
     AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 194.0).to_f32(), (p.w - 44.0).to_f32(), 86.0, 0.04, 0.06, 0.09, 0.96)
     AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 194.0).to_f32(), (p.w - 44.0).to_f32(), 86.0, 1.0, 0.22, 0.32, 0.42, 0.9)
-    host_draw_str((p.x + 36.0).to_f32(), (p.y + 206.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "2. MDM / ADS SCALING   (VFOV ${format_fixed(vfov, 1)} -> ${format_fixed(zvfov, 1)})")
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 206.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "2. MDM / ADS SCALING   (HFOV ${format_fixed(hfov, 1)} -> ${format_fixed(zhfov, 1)})")
     let mdm_lbl = if ex.mdm_coeff < 0.1 { "MDM 0% (FOCAL)" } else { "MDM 100% (EDGE)" }
     ov_btn(p.x + 36.0, p.y + 234.0, 168.0, 28.0, mdm_lbl, true, acc)
     ov_btn(p.x + 216.0, p.y + 234.0, 148.0, 28.0, zoom_label_from_idx(ex.mdm_zoom_idx), false, acc)

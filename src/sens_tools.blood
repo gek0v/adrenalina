@@ -5,6 +5,8 @@ pub struct DpiCalibState {
     pub active: bool
     pub target_cm: f64
     pub accum_counts: i64
+    pub net_dx: f64
+    pub total_abs_dx: f64
     pub result_dpi: f64
     pub has_result: bool
     pub status_msg: str
@@ -20,6 +22,9 @@ pub struct SensSweepState {
     pub sum_0: f64
     pub sum_1: f64
     pub sum_2: f64
+    pub sum_sq_0: f64
+    pub sum_sq_1: f64
+    pub sum_sq_2: f64
 }
 
 /// Temporary error-augmentation training sensitivity state that auto-reverts to base.
@@ -45,6 +50,8 @@ pub fn dpi_calib_new() -> DpiCalibState {
         active: false,
         target_cm: 10.0,
         accum_counts: 0,
+        net_dx: 0.0,
+        total_abs_dx: 0.0,
         result_dpi: 0.0,
         has_result: false,
         status_msg: "READY (10 cm)",
@@ -57,31 +64,48 @@ pub fn dpi_calib_start(mut c: DpiCalibState, target_cm: f64) {
     c.active = true
     c.target_cm = safe_cm
     c.accum_counts = 0
+    c.net_dx = 0.0
+    c.total_abs_dx = 0.0
     c.result_dpi = 0.0
     c.has_result = false
     c.status_msg = "SWIPE ${format_fixed(safe_cm, 0)} cm NOW..."
 }
 
-/// Accumulates absolute raw horizontal counts while calibration is active.
+/// Accumulates signed net and total absolute raw horizontal counts while calibration is active.
 pub fn dpi_calib_add_dx(mut c: DpiCalibState, dx_counts: i32) {
     if !c.active {
         return
     }
-    let dx64: i64 = dx_counts.to_i64()
-    let mag: i64 = if dx64 < 0 { 0 - dx64 } else { dx64 }
-    c.accum_counts += mag
+    let dx_f: f64 = dx_counts.to_f64()
+    c.net_dx += dx_f
+    c.total_abs_dx += std.f64.abs(dx_f)
+    c.accum_counts = std.f64.abs(c.net_dx).to_i64()
 }
 
-/// Finalizes calibration, computes true DPI via `calibrate_dpi`, and formats drift vs nominal.
+/// Fraction of total travel lost to backtracking/jitter (`0.0` = clean straight swipe).
+pub fn dpi_calib_backtrack_ratio(c: DpiCalibState) -> f64 {
+    if c.total_abs_dx <= 0.0 {
+        return 0.0
+    }
+    let excess = c.total_abs_dx - std.f64.abs(c.net_dx)
+    if excess <= 0.0 {
+        0.0
+    } else {
+        excess / c.total_abs_dx
+    }
+}
+
+/// Finalizes calibration from net signed displacement and flags noisy drags (`BT > 12%`).
 pub fn dpi_calib_finish(mut c: DpiCalibState, nominal_dpi: f64) -> f64 {
     c.active = false
-    if c.accum_counts < 100 {
+    let counts_f: f64 = std.f64.abs(c.net_dx)
+    c.accum_counts = counts_f.to_i64()
+    if counts_f < 100.0 {
         c.result_dpi = 0.0
         c.has_result = false
         c.status_msg = "SWIPE TOO SHORT (<100 counts)"
         return 0.0
     }
-    let counts_f: f64 = c.accum_counts.to_f64()
     let dist_cm: f64 = sens_safe_positive(c.target_cm, 10.0)
     let measured: f64 = 0.0
     if counts_f > 0.0 && dist_cm > 0.0 {
@@ -89,12 +113,14 @@ pub fn dpi_calib_finish(mut c: DpiCalibState, nominal_dpi: f64) -> f64 {
     }
     c.result_dpi = measured
     c.has_result = measured > 0.0
+    let bt_ratio = dpi_calib_backtrack_ratio(c)
+    let noise_tag = if bt_ratio > 0.12 { " (noisy drag!)" } else { "" }
     if std.f64.is_finite(nominal_dpi) && nominal_dpi > 0.0 {
         let drift_pct: f64 = ((measured - nominal_dpi) / nominal_dpi) * 100.0
         let sign = if drift_pct >= 0.0 { "+" } else { "" }
-        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI (${sign}${format_fixed(drift_pct, 1)}%)"
+        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI (${sign}${format_fixed(drift_pct, 1)}%)$noise_tag"
     } else {
-        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI"
+        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI$noise_tag"
     }
     measured
 }
@@ -109,6 +135,9 @@ pub fn sweep_new(base_cm360: f64) -> SensSweepState {
         sum_0: 0.0,
         sum_1: 0.0,
         sum_2: 0.0,
+        sum_sq_0: 0.0,
+        sum_sq_1: 0.0,
+        sum_sq_2: 0.0,
     }
 }
 
@@ -136,20 +165,41 @@ pub fn sweep_band_mean(s: SensSweepState, band: i32) -> f64 {
     }
 }
 
+/// Standard error of the mean (`std / sqrt(n)`) for a band, or `0.0` if `n < 2`.
+pub fn sweep_band_se(s: SensSweepState, band: i32) -> f64 {
+    let n_i: i32 = if band == 0 { s.count_0 } else if band == 2 { s.count_2 } else { s.count_1 }
+    if n_i < 2 {
+        return 0.0
+    }
+    let sum_v: f64 = if band == 0 { s.sum_0 } else if band == 2 { s.sum_2 } else { s.sum_1 }
+    let sum_sq_v: f64 = if band == 0 { s.sum_sq_0 } else if band == 2 { s.sum_sq_2 } else { s.sum_sq_1 }
+    let n: f64 = n_i.to_f64()
+    let mean: f64 = sum_v / n
+    let var_num: f64 = sum_sq_v - n * mean * mean
+    if var_num <= 0.0 {
+        return 0.0
+    }
+    std.f64.sqrt((var_num / (n - 1.0)) / n)
+}
+
 /// Records one round's score or smoothness metric under band `0`, `1`, or `2`.
 pub fn sweep_record(mut s: SensSweepState, band: i32, metric_score: f64) {
     if !std.f64.is_finite(metric_score) {
         return
     }
+    let sq = metric_score * metric_score
     if band == 0 {
         s.count_0 += 1
         s.sum_0 += metric_score
+        s.sum_sq_0 += sq
     } else if band == 1 {
         s.count_1 += 1
         s.sum_1 += metric_score
+        s.sum_sq_1 += sq
     } else if band == 2 {
         s.count_2 += 1
         s.sum_2 += metric_score
+        s.sum_sq_2 += sq
     }
 }
 
@@ -163,8 +213,8 @@ priv fn sweep_band_label(band: i32) -> str {
     }
 }
 
-/// Picks the best sweep band with anti-placebo warnings.
-/// Returns `(-1, msg)` until every band has at least 1 recorded run.
+/// Picks the best sweep band using combined SE (`delta > 1.96 * se_comb`, >= 3 runs/band).
+/// Safe for negative metrics (e.g., SPARC/LDLJ). Returns `(-1, msg)` until all 3 bands run.
 pub fn sweep_best_band(s: SensSweepState) -> (i32, str) {
     if s.count_0 < 1 || s.count_1 < 1 || s.count_2 < 1 {
         return (-1, "RUN ALL 3 BANDS FIRST")
@@ -175,15 +225,18 @@ pub fn sweep_best_band(s: SensSweepState) -> (i32, str) {
 
     let best: i32 = 1
     let best_m: f64 = m1
+    let runner: i32 = if m0 >= m2 { 0 } else { 2 }
     let runner_m: f64 = if m0 >= m2 { m0 } else { m2 }
     if m0 > best_m {
         best = 0
         best_m = m0
+        runner = if m1 >= m2 { 1 } else { 2 }
         runner_m = if m1 >= m2 { m1 } else { m2 }
     }
     if m2 > best_m {
         best = 2
         best_m = m2
+        runner = if m0 >= m1 { 0 } else { 1 }
         runner_m = if m0 >= m1 { m0 } else { m1 }
     }
 
@@ -196,13 +249,16 @@ pub fn sweep_best_band(s: SensSweepState) -> (i32, str) {
     }
 
     let lbl = sweep_band_label(best)
-    let note: str = "${lbl} (WINNER)"
-    if min_runs < 2 {
-        note = "${lbl} (LOW CONF - 1 RUN/BAND)"
-    } else if best_m > 0.0 && ((best_m - runner_m) / best_m) < 0.02 {
-        note = "${lbl} (CLOSE - MORE RUNS)"
+    if min_runs < 3 {
+        return (best, "${lbl} (NEED MORE RUNS)")
     }
-    (best, note)
+    let se_comb = std.f64.max(0.000001, std.f64.hypot(sweep_band_se(s, best), sweep_band_se(s, runner)))
+    let delta = best_m - runner_m
+    if delta > 1.96 * se_comb {
+        (best, "${lbl} (WINNER)")
+    } else {
+        (best, "${lbl} (INCONCLUSIVE)")
+    }
 }
 
 /// Creates a disabled temporary training sensitivity state.
@@ -230,7 +286,7 @@ pub fn train_sens_activate(mut ts: TrainSensState, mode: i32, rounds: i32, base_
     ts.rounds_left = rounds
 }
 
-/// Returns the effective `cm/360` for the current round (`base * 0.90` for FINE, `base * 1.11` for DECISIVE).
+/// Returns the effective `cm/360` for the current round (`base * 0.90` for FINE, `base / 0.90` for DECISIVE).
 pub fn train_sens_effective_cm360(ts: TrainSensState, base_cm360: f64) -> f64 {
     let base = sens_safe_positive(base_cm360, ts.base_cm360)
     if !ts.enabled || ts.rounds_left <= 0 {
@@ -239,10 +295,16 @@ pub fn train_sens_effective_cm360(ts: TrainSensState, base_cm360: f64) -> f64 {
     if ts.mode == 1 {
         base * 0.90
     } else if ts.mode == 2 {
-        base * 1.11
+        base / 0.90
     } else {
         base
     }
+}
+
+/// Maximum recommended `cm/360` for a mousepad width (`1.8 * pad_width_cm`, min `10.0`).
+pub fn sens_pad_max_cm360(pad_width_cm: f64) -> f64 {
+    let safe_w = sens_safe_positive(pad_width_cm, 45.0)
+    std.f64.max(10.0, 1.8 * safe_w)
 }
 
 /// Advances the round countdown. Returns `true` on the exact round it auto-reverts to base.
