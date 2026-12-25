@@ -78,7 +78,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
         host_log_str(1, "music init failed rc=$mrc")
     }
     let history_rows = history_load_file(SESSIONS_CSV_PATH)
-    let round_hist = history_stats(history_rows, cfg.scenario_idx)
+    let round_hist = history_stats_mode(history_rows, cfg.scenario_idx, cfg.difficulty)
     if cfg.fullscreen != 0 {
         AdHost.set_fullscreen(1)
     }
@@ -443,7 +443,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
                         history_rows = history_load_file(SESSIONS_CSV_PATH)
-                        round_hist = history_stats(history_rows, cfg.scenario_idx)
+                        round_hist = history_stats_mode(history_rows, cfg.scenario_idx, cfg.difficulty)
                     }
                 } else {
                     let dyn_fire = if demo.active { demo_lmb } else { lmb_down && focused }
@@ -480,7 +480,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
                         history_rows = history_load_file(SESSIONS_CSV_PATH)
-                        round_hist = history_stats(history_rows, cfg.scenario_idx)
+                        round_hist = history_stats_mode(history_rows, cfg.scenario_idx, cfg.difficulty)
                     }
                 }
             } else if round_phase == PHASE_FINISHED && !demo.active {

@@ -26,13 +26,34 @@ priv fn draw_kpi_card(x: f64, y: f64, w: f64, label: str, val: str, vr: f32, vg:
     host_draw_str((x + 12.0).to_f32(), (y + 24.0).to_f32(), 1.5, vr, vg, vb, 1.0, val)
 }
 
+priv fn hist_diff_tag(d: i32) -> str {
+    match d {
+        0 => "E"
+        2 => "H"
+        _ => "M"
+    }
+}
+
+priv fn hist_diff_pill_label(d: i32) -> str {
+    match d {
+        -1 => "ALL"
+        0 => "E"
+        1 => "M"
+        _ => "H"
+    }
+}
+
+pub fn history_diff_pill_rect(p: UiRect, pos: i32) -> UiRect {
+    UiRect { x: p.x + 566.0 + pos.to_f64() * 40.0, y: p.y + 210.0, w: 36.0, h: 18.0 }
+}
+
 pub fn history_filter_pill_rect(p: UiRect, pos: i32) -> UiRect {
     let bw = 136.0
     let gap = 8.0
     UiRect { x: p.x + 24.0 + pos.to_f64() * (bw + gap), y: p.y + 112.0, w: bw, h: 26.0 }
 }
 
-pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, accent: Rgb, p: UiRect) needs { AdHost } {
+pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i32, accent: Rgb, p: UiRect) needs { AdHost } {
     let ar = accent.r.to_f32()
     let ag = accent.g.to_f32()
     let ab = accent.b.to_f32()
@@ -58,7 +79,7 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, accent: Rgb, p:
         host_draw_str(tx.to_f32(), (r.y + 8.0).to_f32(), 1.25, tr, tg, tb, 1.0, lbl)
     }
 
-    let st = history_stats(rows, filter_idx)
+    let st = history_stats_mode(rows, filter_idx, diff_filter)
     let card_w = 172.0
     let y_kpi = p.y + 148.0
     draw_kpi_card(p.x + 24.0, y_kpi, card_w, "RUNS", "${st.run_count}", 0.92, 0.96, 1.0)
@@ -84,8 +105,19 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, accent: Rgb, p:
     AdHost.draw_rect(cx.to_f32(), cy.to_f32(), cw.to_f32(), ch.to_f32(), 0.04, 0.05, 0.08, 0.96)
     AdHost.draw_rect_border(cx.to_f32(), cy.to_f32(), cw.to_f32(), ch.to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
     host_draw_str((cx + 12.0).to_f32(), (cy + 7.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "SCORE TREND (LAST 12 RUNS - GREEN = BEST)")
+    for dp in 0..4 {
+        let di = dp.to_i32()
+        let df = di - 1
+        let dr = history_diff_pill_rect(p, di)
+        let d_act = diff_filter == df
+        AdHost.draw_rect(dr.x.to_f32(), dr.y.to_f32(), dr.w.to_f32(), dr.h.to_f32(), if d_act { ar * 0.36 } else { 0.12 }, if d_act { ag * 0.36 } else { 0.14 }, if d_act { ab * 0.36 } else { 0.19 }, 0.96)
+        AdHost.draw_rect_border(dr.x.to_f32(), dr.y.to_f32(), dr.w.to_f32(), dr.h.to_f32(), if d_act { 1.4 } else { 1.0 }, if d_act { ar } else { 0.24 }, if d_act { ag } else { 0.29 }, if d_act { ab } else { 0.38 }, 0.95)
+        let dlbl = hist_diff_pill_label(df)
+        let dw = dlbl.len().to_f64() * 8.0
+        host_draw_str((dr.x + (dr.w - dw) * 0.5).to_f32(), (dr.y + 5.0).to_f32(), 1.0, if d_act { 0.98 } else { 0.72 }, if d_act { 0.99 } else { 0.80 }, 1.0, 1.0, dlbl)
+    }
 
-    let chart_rows = history_recent(rows, filter_idx, 12)
+    let chart_rows = history_recent_mode(rows, filter_idx, diff_filter, 12)
     if chart_rows.len() == 0 {
         let msg = "NO SESSIONS RECORDED YET - PLAY A ROUND TO LOG DATA"
         host_draw_str((cx + 140.0).to_f32(), (cy + 48.0).to_f32(), 1.0, 0.52, 0.62, 0.74, 1.0, msg)
@@ -135,14 +167,14 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, accent: Rgb, p:
     host_draw_str((tx + 540.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "CM/360")
     AdHost.draw_rect((tx + 8.0).to_f32(), (ty + 20.0).to_f32(), (tw - 16.0).to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
 
-    let tbl = history_recent(rows, filter_idx, 7)
+    let tbl = history_recent_mode(rows, filter_idx, diff_filter, 7)
     let count = tbl.len()
     for r_idx in 0..count {
         let rev_i = count - 1 - r_idx
         let rec = tbl[rev_i]
         let ry = ty + 28.0 + r_idx.to_f64() * 17.5
         let dt_txt = history_short_time(rec.timestamp)
-        let mp = hist_short_map(rec.scenario_idx)
+        let mp = "${hist_short_map(rec.scenario_idx)}-${hist_diff_tag(rec.difficulty)}"
         let d_txt = if rev_i > 0 {
             let d = rec.score - tbl[rev_i - 1].score
             if d >= 0 { "+$d" } else { "$d" }

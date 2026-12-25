@@ -186,7 +186,7 @@ int32_t ad_telem_flush_session(const AdTelemSummary* sum) {
     hdr.hits = sum->hits;
     hdr.misses = sum->misses;
     hdr.acc_or_tot_pct = sum->acc_or_tot_pct;
-    hdr.reserved = 0u;
+    hdr.reserved = ((uint32_t)(sum->difficulty & 0xFF)) | (0xD1u << 8);
 
     FILE* rf = NULL;
     if (fopen_s(&rf, fpath, "wb") != 0 || !rf) {
@@ -215,7 +215,7 @@ int32_t ad_telem_flush_session(const AdTelemSummary* sum) {
     }
     if (need_header) {
         if (fputs("timestamp,file,scenario_idx,game_idx,dpi,sens,cm360,vfov,duration_s,"
-                  "score,hits,misses,acc_or_tot,rmse_or_over,avg_ttk_ms,kpm,samples,overflows\n", cf) < 0) {
+                  "score,hits,misses,acc_or_tot,rmse_or_over,avg_ttk_ms,kpm,samples,overflows,difficulty\n", cf) < 0) {
             fclose(cf);
             ad_internal_logf(2, "TELEM", "failed to write header to %s", AD_TELEM_CSV_PATH);
             return -6;
@@ -227,14 +227,14 @@ int32_t ad_telem_flush_session(const AdTelemSummary* sum) {
              (unsigned)st.wHour, (unsigned)st.wMinute, (unsigned)st.wSecond);
     int written = fprintf(
         cf,
-        "%s,%s,%d,%d,%.1f,%.4f,%.3f,%.2f,%d,%d,%d,%d,%.2f,%.3f,%.2f,%.2f,%u,%u\n",
+        "%s,%s,%d,%d,%.1f,%.4f,%.3f,%.2f,%d,%d,%d,%d,%.2f,%.3f,%.2f,%.2f,%u,%u,%d\n",
         ts, fname,
         (int)sum->scenario_idx, (int)sum->game_idx,
         (double)sum->dpi, (double)sum->sens, (double)sum->cm_per_360, (double)sum->vfov_deg,
         (int)sum->duration_s, (int)sum->score, (int)sum->hits, (int)sum->misses,
         (double)sum->acc_or_tot_pct, (double)sum->rmse_or_over_deg,
         (double)sum->avg_ttk_ms, (double)sum->kpm,
-        (unsigned)g_count, (unsigned)g_overflows
+        (unsigned)g_count, (unsigned)g_overflows, (int)sum->difficulty
     );
     if (written < 0 || fclose(cf) != 0) {
         ad_internal_logf(2, "TELEM", "failed to append summary row to %s", AD_TELEM_CSV_PATH);

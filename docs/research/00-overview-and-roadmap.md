@@ -95,6 +95,11 @@ flowchart LR
 - **Extensión `.admap` v2 (para comunidad y agentes IA):** añadir bloques opcionales `player_move=0|1`, `move_speed`, `friction`, `jump_vel`, `gravity` y geometría paramétrica ligera (paredes, columnas, cobertura y zonas de spawn), validada por `scripts/validate_maps.py`.
 - **Telemetría extendida:** incluir `(pos_x, pos_z, vel_x, vel_z, move_flags)` para diagnosticar *dead-zone* / precisión al frenar (*counter-strafe timing*) y sincronización movimiento+mira.
 
+### Fase 12 (Backlog Futuro) — Alternativa `Micro` Propia para los 4 Pilares
+- **Separar `Micro` de `HARD`:** crear una variante **`Micro`** dedicada (mucho más pequeña que el actual `0.72×` de `HARD`, con pared compacta y radios finos tipo `0.25–0.35`, sin mezclar `BEST`/historial con `Standard`).
+- **Paridad en los 4 pilares:** *Static Micro* (`1w6ts Micro`), *Smooth Micro* (micro-tracking de dedos/muñeca), *Reactive Micro* (reversas cortas de baja amplitud) y *Switch Micro* (cluster cerrado de cambios `<5°`).
+- **Alineación con telemetría:** atacar directamente el cuello de botella `micro <5°` detectado en `RESULTS+` con rankings y ratings independientes.
+
 ---
 
 ## Alcance Explícitamente Excluido (por Decisión de Producto)

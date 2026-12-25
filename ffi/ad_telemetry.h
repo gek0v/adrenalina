@@ -31,6 +31,7 @@ typedef struct AdTelemSummary {
     float rmse_or_over_deg;
     float avg_ttk_ms;
     float kpm;
+    int32_t difficulty;
 } AdTelemSummary;
 
 int32_t ad_telem_init(void);

@@ -568,7 +568,7 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     } else if m.tab == 3 {
         draw_tab3_scenarios(cfg, p)
     } else {
-        draw_tab4_history(hist_rows, m.history_filter, acc, p)
+        draw_tab4_history(hist_rows, m.history_filter, m.history_diff, acc, p)
     }
 
     // Footer bar

@@ -42,6 +42,7 @@ pub fn flush_finished_round(
         rmse_or_over_deg: rmse_over.to_f32(),
         avg_ttk_ms: ttk.to_f32(),
         kpm: kpm.to_f32(),
+        difficulty: cfg.difficulty,
     }
     let flush_rc = AdTelem.flush_session(sum)
     if flush_rc != 0 {

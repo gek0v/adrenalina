@@ -84,9 +84,15 @@ def _parse_timestamp(ts: str) -> datetime | None:
 
 
 def normalize_session_score(row: SessionCsvRow) -> float:
-    """Map a CSV summary row onto [0, 1] relative to its pillar benchmark."""
+    """Map a CSV summary row onto [0, 1] relative to its pillar and difficulty benchmark."""
     pillar = SCENARIO_PILLARS.get(row.scenario_idx, "static")
     kpm_t, kpm_s, acc_t, acc_s, rmse_t, rmse_s = PILLAR_BENCHMARKS[pillar]
+    diff = getattr(row, "difficulty", 1)
+    # Fair difficulty scaling so HARD smaller targets / faster speeds never penalize MED ratings.
+    diff_kpm_mult = 1.15 if diff == 0 else (0.82 if diff == 2 else 1.0)
+    diff_tot_shift = 8.0 if diff == 0 else (-10.0 if diff == 2 else 0.0)
+    kpm_t = kpm_t * diff_kpm_mult
+    acc_t = acc_t + diff_tot_shift
     if pillar in ("static", "switching"):
         z_kpm = (row.kpm - kpm_t) / kpm_s
         z_acc = (row.acc_or_tot - acc_t) / acc_s

@@ -101,6 +101,7 @@ pub struct AdTelemSummary {
     pub rmse_or_over_deg: f32
     pub avg_ttk_ms: f32
     pub kpm: f32
+    pub difficulty: i32
 }
 
 pub extern service AdTelem {

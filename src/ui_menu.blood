@@ -44,6 +44,7 @@ pub struct MenuState {
     pub dirty: bool
     pub save_toast_ms: f64
     pub history_filter: i32
+    pub history_diff: i32
     pub show_diag: bool
     pub edit_field: i32
     pub edit_buf: str
@@ -63,7 +64,7 @@ pub struct MenuInput {
 pub fn menu_new() -> MenuState {
     MenuState {
         open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false,
-        save_toast_ms: 0.0, history_filter: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
+        save_toast_ms: 0.0, history_filter: -1, history_diff: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
         overlay_mode: OVERLAY_NONE
     }
 }
@@ -492,6 +493,13 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                 let p_idx = pos.to_i32()
                 if rect_hit(history_filter_pill_rect(p, p_idx), inp.mx, inp.my) {
                     m.history_filter = p_idx - 1
+                    return ACT_NONE
+                }
+            }
+            for dp in 0..4 {
+                let di = dp.to_i32()
+                if rect_hit(history_diff_pill_rect(p, di), inp.mx, inp.my) {
+                    m.history_diff = di - 1
                     return ACT_NONE
                 }
             }

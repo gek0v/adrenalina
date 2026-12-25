@@ -15,6 +15,7 @@ pub struct SessionRecord {
     pub kpm: f64
     pub samples: i32
     pub overflows: i32
+    pub difficulty: i32
 }
 
 @derive(Copy)
@@ -45,6 +46,7 @@ priv fn hist_clone_record(r: SessionRecord) -> SessionRecord {
         kpm: r.kpm,
         samples: r.samples,
         overflows: r.overflows,
+        difficulty: r.difficulty,
     }
 }
 
@@ -87,6 +89,12 @@ priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
     let .Some(kpm) = hist_parse_f64_opt(cols[15]) else { return .None }
     let .Some(samples) = hist_parse_i32_opt(cols[16]) else { return .None }
     let .Some(overflows) = hist_parse_i32_opt(cols[17]) else { return .None }
+    let diff: i32 = if cols.len() >= 19 {
+        let .Some(dv) = hist_parse_i32_opt(cols[18]) else { return .None }
+        if dv >= 0 && dv <= 2 { dv } else { 1 }
+    } else {
+        1
+    }
     .Some(SessionRecord {
         timestamp: ts,
         scenario_idx: scenario_idx,
@@ -102,6 +110,7 @@ priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
         kpm: kpm,
         samples: samples,
         overflows: overflows,
+        difficulty: diff,
     })
 }
 
@@ -134,17 +143,19 @@ pub fn history_load_file(path: str) -> Vec<SessionRecord> needs { std.sys.Fs } {
     history_from_csv(text)
 }
 
-pub fn history_filter_scenario(rows: [SessionRecord], scenario_idx: i32) -> Vec<SessionRecord> {
+pub fn history_filter_mode(rows: [SessionRecord], scenario_idx: i32, difficulty: i32) -> Vec<SessionRecord> {
     let out: Vec<SessionRecord> = []
     for i in 0..rows.len() {
-        if scenario_idx < 0 || rows[i].scenario_idx == scenario_idx {
+        let match_s = scenario_idx < 0 || rows[i].scenario_idx == scenario_idx
+        let match_d = difficulty < 0 || rows[i].difficulty == difficulty
+        if match_s && match_d {
             out.push(hist_clone_record(rows[i]))
         }
     }
     out
 }
 
-pub fn history_stats(rows: [SessionRecord], scenario_idx: i32) -> HistoryStats {
+pub fn history_stats_mode(rows: [SessionRecord], scenario_idx: i32, difficulty: i32) -> HistoryStats {
     let count: i32 = 0
     let best: i32 = 0
     let sum: f64 = 0.0
@@ -152,6 +163,9 @@ pub fn history_stats(rows: [SessionRecord], scenario_idx: i32) -> HistoryStats {
     let prev: i32 = 0
     for i in 0..rows.len() {
         if scenario_idx >= 0 && rows[i].scenario_idx != scenario_idx {
+            continue
+        }
+        if difficulty >= 0 && rows[i].difficulty != difficulty {
             continue
         }
         let s = rows[i].score
@@ -195,11 +209,11 @@ pub fn history_stats(rows: [SessionRecord], scenario_idx: i32) -> HistoryStats {
     }
 }
 
-pub fn history_recent(rows: [SessionRecord], scenario_idx: i32, max_count: u64) -> Vec<SessionRecord> {
+pub fn history_recent_mode(rows: [SessionRecord], scenario_idx: i32, difficulty: i32, max_count: u64) -> Vec<SessionRecord> {
     if max_count == 0 {
         return []
     }
-    let filtered = history_filter_scenario(rows, scenario_idx)
+    let filtered = history_filter_mode(rows, scenario_idx, difficulty)
     let total = filtered.len()
     if total <= max_count {
         return filtered

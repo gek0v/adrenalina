@@ -130,6 +130,7 @@ class SessionCsvRow:
     kpm: float
     samples: int
     overflows: int
+    difficulty: int = 1
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,7 @@ def _parse_csv_row(raw: dict[str, str]) -> SessionCsvRow:
         kpm=float(raw["kpm"]),
         samples=int(raw["samples"]),
         overflows=int(raw["overflows"]),
+        difficulty=int(raw["difficulty"]) if (raw.get("difficulty") or "").strip() else 1,
     )
 
 
