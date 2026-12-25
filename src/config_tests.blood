@@ -45,6 +45,8 @@ test "config text round trip preserves all fields" {
         audio_volume: 0.75,
         music_volume: 0.30,
         music_bpm: 180,
+        ui_accent_idx: 4,
+        difficulty: 2,
         scenario_idx: 2,
         round_duration_s: 90,
         best_score: 4200,
@@ -76,6 +78,8 @@ test "config text round trip preserves all fields" {
     assert cfg_approx_eq(loaded.audio_volume, orig.audio_volume, 0.0001)
     assert cfg_approx_eq(loaded.music_volume, orig.music_volume, 0.0001)
     assert loaded.music_bpm == orig.music_bpm
+    assert loaded.ui_accent_idx == orig.ui_accent_idx
+    assert loaded.difficulty == orig.difficulty
     assert loaded.round_duration_s == orig.round_duration_s
     assert loaded.best_score == orig.best_score
 }
@@ -115,6 +119,8 @@ test "config_clamp enforces safe bounds including locked game fov" {
         audio_volume: 3.5,
         music_volume: 2.0,
         music_bpm: 999,
+        ui_accent_idx: 12,
+        difficulty: 9,
         scenario_idx: 9,
         round_duration_s: 15,
         best_score: -10,
@@ -143,6 +149,8 @@ test "config_clamp enforces safe bounds including locked game fov" {
     assert cfg_approx_eq(c.audio_volume, 1.0, 0.0001)
     assert cfg_approx_eq(c.music_volume, 1.0, 0.0001)
     assert c.music_bpm == 200
+    assert c.ui_accent_idx == 5
+    assert c.difficulty == 2
     assert c.round_duration_s == 30
     assert c.best_score == 0
 }

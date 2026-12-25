@@ -34,6 +34,8 @@ pub struct AppConfig {
     pub audio_volume: f64
     pub music_volume: f64
     pub music_bpm: i32
+    pub ui_accent_idx: i32
+    pub difficulty: i32
     pub scenario_idx: i32
     pub round_duration_s: i32
     pub best_score: i32
@@ -111,6 +113,8 @@ pub fn default_config() -> AppConfig {
         audio_volume: 0.5,
         music_volume: 0.25,
         music_bpm: 150,
+        ui_accent_idx: 0,
+        difficulty: 1,
         scenario_idx: 0,
         round_duration_s: 60,
         best_score: 0,
@@ -148,6 +152,8 @@ pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
         audio_volume: cfg.audio_volume,
         music_volume: cfg.music_volume,
         music_bpm: cfg.music_bpm,
+        ui_accent_idx: cfg.ui_accent_idx,
+        difficulty: cfg.difficulty,
         scenario_idx: cfg.scenario_idx,
         round_duration_s: cfg.round_duration_s,
         best_score: cfg.best_score,
@@ -182,6 +188,8 @@ pub fn config_clamp(cfg: AppConfig) -> AppConfig {
         audio_volume: safe_clamp_f64(cfg.audio_volume, 0.0, 1.0, 0.7),
         music_volume: safe_clamp_f64(cfg.music_volume, 0.0, 1.0, 0.25),
         music_bpm: snap_music_bpm(cfg.music_bpm),
+        ui_accent_idx: clamp_i32(cfg.ui_accent_idx, 0, 5),
+        difficulty: clamp_i32(cfg.difficulty, 0, 2),
         scenario_idx: clamp_i32(cfg.scenario_idx, 0, SCENARIO_COUNT - 1),
         round_duration_s: snap_round_duration(cfg.round_duration_s),
         best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
@@ -241,6 +249,8 @@ pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> A
         audio_volume: safe.audio_volume,
         music_volume: safe.music_volume,
         music_bpm: safe.music_bpm,
+        ui_accent_idx: safe.ui_accent_idx,
+        difficulty: safe.difficulty,
         scenario_idx: safe.scenario_idx,
         round_duration_s: safe.round_duration_s,
         best_score: safe.best_score,
@@ -358,6 +368,36 @@ pub fn crosshair_style_name(idx: i32) -> str {
     }
 }
 
+pub fn ui_accent_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 5) {
+        0 => "Cyan"
+        1 => "Coral"
+        2 => "Emerald"
+        3 => "Amber"
+        4 => "Violet"
+        _ => "White"
+    }
+}
+
+pub fn ui_accent_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 0.22, g: 0.84, b: 1.00 }
+        1 => Rgb { r: 1.00, g: 0.42, b: 0.36 }
+        2 => Rgb { r: 0.26, g: 0.94, b: 0.62 }
+        3 => Rgb { r: 1.00, g: 0.74, b: 0.22 }
+        4 => Rgb { r: 0.76, g: 0.48, b: 1.00 }
+        _ => Rgb { r: 0.90, g: 0.94, b: 0.98 }
+    }
+}
+
+pub fn difficulty_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 2) {
+        0 => "EASY"
+        1 => "MED"
+        _ => "HARD"
+    }
+}
+
 pub fn config_to_text(cfg: AppConfig) -> str {
     let c = config_clamp(cfg)
     let out = "# adrenalina config v1\n"
@@ -383,6 +423,8 @@ pub fn config_to_text(cfg: AppConfig) -> str {
     out.push("audio_volume=${c.audio_volume}\n")
     out.push("music_volume=${c.music_volume}\n")
     out.push("music_bpm=${c.music_bpm}\n")
+    out.push("ui_accent_idx=${c.ui_accent_idx}\n")
+    out.push("difficulty=${c.difficulty}\n")
     out.push("scenario_idx=${c.scenario_idx}\n")
     out.push("round_duration_s=${c.round_duration_s}\n")
     out.push("best_score=${c.best_score}\n")
@@ -455,6 +497,10 @@ fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
         c.music_volume = parse_f64_or(val, c.music_volume)
     } else if key == "music_bpm" {
         c.music_bpm = parse_i32_or(val, c.music_bpm)
+    } else if key == "ui_accent_idx" {
+        c.ui_accent_idx = parse_i32_or(val, c.ui_accent_idx)
+    } else if key == "difficulty" {
+        c.difficulty = parse_i32_or(val, c.difficulty)
     } else if key == "scenario_idx" {
         c.scenario_idx = parse_i32_or(val, c.scenario_idx)
     } else if key == "round_duration_s" {

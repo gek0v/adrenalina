@@ -18,11 +18,15 @@
 #define AD_MISS_MS 28u
 #define AD_KILL_MS 115u
 #define AD_ROUND_DONE_MS 240u
+#define AD_SHOT_MS 14u
+#define AD_TRACK_HIT_MS 14u
 
 #define AD_HIT_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_HIT_MS) / 1000u)
 #define AD_MISS_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_MISS_MS) / 1000u)
 #define AD_KILL_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_KILL_MS) / 1000u)
 #define AD_ROUND_DONE_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_ROUND_DONE_MS) / 1000u)
+#define AD_SHOT_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_SHOT_MS) / 1000u)
+#define AD_TRACK_HIT_SAMPLES ((AD_AUDIO_SAMPLE_RATE * AD_TRACK_HIT_MS) / 1000u)
 #define AD_AUDIO_MAX_SAMPLES AD_ROUND_DONE_SAMPLES
 
 typedef enum AdSoundId {
@@ -30,7 +34,9 @@ typedef enum AdSoundId {
     AD_SOUND_MISS = 1,
     AD_SOUND_KILL = 2,
     AD_SOUND_ROUND_DONE = 3,
-    AD_SOUND_COUNT = 4
+    AD_SOUND_SHOT = 4,
+    AD_SOUND_TRACK_HIT = 5,
+    AD_SOUND_COUNT = 6
 } AdSoundId;
 
 typedef struct AdSoundBank {
@@ -185,6 +191,35 @@ static void synth_round_done(void) {
     bake_sound(AD_SOUND_ROUND_DONE, AD_ROUND_DONE_SAMPLES, 0.82f);
 }
 
+static void synth_shot(void) {
+    // Very soft, crisp low-volume pulse so holding LMB feels responsive without fatigue.
+    const float sr = (float)AD_AUDIO_SAMPLE_RATE;
+    const float dur = (float)AD_SHOT_SAMPLES / sr;
+    float phase = 0.0f;
+    for (uint32_t i = 0; i < AD_SHOT_SAMPLES; ++i) {
+        float t = (float)i / sr;
+        float freq = 280.0f - 140.0f * (t / dur);
+        phase += (AD_AUDIO_TWO_PI * freq) / sr;
+        float env = expf(-t / 0.0050f) * envelope_fade(t, dur, 0.0005f, 0.002f);
+        float click = expf(-t / 0.0014f) * sinf(AD_AUDIO_TWO_PI * 980.0f * t) * 0.25f;
+        g_scratch[i] = (0.75f * sinf(phase) + click) * env;
+    }
+    bake_sound(AD_SOUND_SHOT, AD_SHOT_SAMPLES, 0.22f);
+}
+
+static void synth_track_hit(void) {
+    // Subtle brighter tick when continuous tracking beam is on target.
+    const float sr = (float)AD_AUDIO_SAMPLE_RATE;
+    const float dur = (float)AD_TRACK_HIT_SAMPLES / sr;
+    for (uint32_t i = 0; i < AD_TRACK_HIT_SAMPLES; ++i) {
+        float t = (float)i / sr;
+        float env = expf(-t / 0.0048f) * envelope_fade(t, dur, 0.0005f, 0.002f);
+        g_scratch[i] = (sinf(AD_AUDIO_TWO_PI * 560.0f * t)
+                     + 0.22f * sinf(AD_AUDIO_TWO_PI * 1120.0f * t)) * env;
+    }
+    bake_sound(AD_SOUND_TRACK_HIT, AD_TRACK_HIT_SAMPLES, 0.34f);
+}
+
 static void synthesize_all(void) {
     if (g_synth_done) {
         return;
@@ -193,6 +228,8 @@ static void synthesize_all(void) {
     synth_miss();
     synth_kill();
     synth_round_done();
+    synth_shot();
+    synth_track_hit();
     g_synth_done = 1;
 }
 
@@ -338,6 +375,14 @@ void ad_audio_play_kill(void) {
 
 void ad_audio_play_round_done(void) {
     play_sound(AD_SOUND_ROUND_DONE);
+}
+
+void ad_audio_play_shot(void) {
+    play_sound(AD_SOUND_SHOT);
+}
+
+void ad_audio_play_track_hit(void) {
+    play_sound(AD_SOUND_TRACK_HIT);
 }
 
 int32_t ad_audio_error_count(void) {

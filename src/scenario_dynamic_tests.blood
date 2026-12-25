@@ -206,3 +206,23 @@ test "coach tip helpers return concise non empty diagnostics" {
     assert s4.len() > 0 && s4.len() <= 52
     assert s5.len() > 0 && s5.len() <= 52
 }
+
+test "dynamic scenarios scale radius and hold-fire scores continuously" {
+    let sm = dyn_new(SCENARIO_SMOOTH, 19, 60, 0.55)
+    dyn_set_difficulty(mut sm, 0)
+    let r_easy = sm.bots[0].radius
+    dyn_set_difficulty(mut sm, 2)
+    let r_hard = sm.bots[0].radius
+    assert r_easy > r_hard
+
+    // Reactive tracking continuously scores while LMB is held on target.
+    let re = dyn_new(SCENARIO_REACTIVE, 23, 60, 0.60)
+    dyn_set_difficulty(mut re, 0)
+    let now_ns: u64 = 0
+    let _e0 = dyn_step(mut re, 20000000, true, now_ns)
+    let s_after1 = re.score
+    now_ns += 20000000
+    let _e1 = dyn_step(mut re, 20000000, true, now_ns)
+    assert re.score > s_after1
+    assert re.active_fire_ns == 40000000
+}

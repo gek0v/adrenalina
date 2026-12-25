@@ -32,18 +32,21 @@ pub fn history_filter_pill_rect(p: UiRect, pos: i32) -> UiRect {
     UiRect { x: p.x + 24.0 + pos.to_f64() * (bw + gap), y: p.y + 112.0, w: bw, h: 26.0 }
 }
 
-pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, p: UiRect) needs { AdHost } {
+pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, accent: Rgb, p: UiRect) needs { AdHost } {
+    let ar = accent.r.to_f32()
+    let ag = accent.g.to_f32()
+    let ab = accent.b.to_f32()
     // Filter row: ALL, 1w6ts, SMOOTH, REACT, PATTS (5 x 136 + 4 x 8 = 712 exact)
     for pos in 0..5 {
         let f_idx = pos.to_i32() - 1
         let r = history_filter_pill_rect(p, pos.to_i32())
         let active = filter_idx == f_idx
-        let br: f32 = if active { 0.10 } else { 0.12 }
-        let bg: f32 = if active { 0.34 } else { 0.14 }
-        let bb: f32 = if active { 0.46 } else { 0.19 }
-        let bdr_r: f32 = if active { 0.22 } else { 0.24 }
-        let bdr_g: f32 = if active { 0.82 } else { 0.29 }
-        let bdr_b: f32 = if active { 0.98 } else { 0.38 }
+        let br: f32 = if active { ar * 0.34 } else { 0.12 }
+        let bg: f32 = if active { ag * 0.34 } else { 0.14 }
+        let bb: f32 = if active { ab * 0.34 } else { 0.19 }
+        let bdr_r: f32 = if active { ar } else { 0.24 }
+        let bdr_g: f32 = if active { ag } else { 0.29 }
+        let bdr_b: f32 = if active { ab } else { 0.38 }
         AdHost.draw_rect(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), br, bg, bb, 0.96)
         AdHost.draw_rect_border(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), 1.2, bdr_r, bdr_g, bdr_b, 0.95)
         let lbl = hist_filter_label(f_idx)
@@ -62,7 +65,7 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, p: UiRect) need
     let best_s = if st.run_count > 0 { "${st.best_score}" } else { "--" }
     draw_kpi_card(p.x + 204.0, y_kpi, card_w, "BEST SCORE", best_s, 0.30, 0.96, 0.65)
     let avg_s = if st.run_count > 0 { "${format_fixed(st.avg_score, 0)}" } else { "--" }
-    draw_kpi_card(p.x + 384.0, y_kpi, card_w, "AVERAGE", avg_s, 0.30, 0.86, 1.0)
+    draw_kpi_card(p.x + 384.0, y_kpi, card_w, "AVERAGE", avg_s, ar, ag, ab)
     let delta_s = if st.has_prev {
         if st.delta_vs_prev >= 0 { "+${st.delta_vs_prev}" } else { "${st.delta_vs_prev}" }
     } else {
@@ -100,9 +103,9 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, p: UiRect) need
             let by = base_y - bh
             let is_pb = rec.score == st.best_score && rec.score > 0
             let is_last = i + 1 == chart_rows.len()
-            let rr: f32 = if is_pb { 0.22 } else { 0.16 }
-            let rg: f32 = if is_pb { 0.92 } else { 0.72 }
-            let rb: f32 = if is_pb { 0.56 } else { 0.94 }
+            let rr: f32 = if is_pb { 0.22 } else { ar * 0.85 }
+            let rg: f32 = if is_pb { 0.92 } else { ag * 0.85 }
+            let rb: f32 = if is_pb { 0.56 } else { ab * 0.85 }
             AdHost.draw_rect(bx.to_f32(), by.to_f32(), bar_w.to_f32(), bh.to_f32(), rr, rg, rb, 0.92)
             if is_last {
                 AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), bar_w.to_f32(), bh.to_f32(), 1.2, 1.0, 1.0, 1.0, 0.95)
@@ -122,14 +125,14 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, p: UiRect) need
     let th: f64 = 154.0
     AdHost.draw_rect(tx.to_f32(), ty.to_f32(), tw.to_f32(), th.to_f32(), 0.04, 0.05, 0.08, 0.96)
     AdHost.draw_rect_border(tx.to_f32(), ty.to_f32(), tw.to_f32(), th.to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
-    host_draw_str((tx + 12.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "DATE/TIME")
-    host_draw_str((tx + 132.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "MAP")
-    host_draw_str((tx + 188.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "SCORE")
-    host_draw_str((tx + 252.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "DELTA")
-    host_draw_str((tx + 324.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "ACC/TOT")
-    host_draw_str((tx + 396.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "TTK/RMSE")
-    host_draw_str((tx + 484.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "KPM")
-    host_draw_str((tx + 540.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "CM/360")
+    host_draw_str((tx + 12.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "DATE/TIME")
+    host_draw_str((tx + 132.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "MAP")
+    host_draw_str((tx + 188.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "SCORE")
+    host_draw_str((tx + 252.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "DELTA")
+    host_draw_str((tx + 324.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "ACC/TOT")
+    host_draw_str((tx + 396.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "TTK/RMSE")
+    host_draw_str((tx + 484.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "KPM")
+    host_draw_str((tx + 540.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "CM/360")
     AdHost.draw_rect((tx + 8.0).to_f32(), (ty + 20.0).to_f32(), (tw - 16.0).to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
 
     let tbl = history_recent(rows, filter_idx, 7)

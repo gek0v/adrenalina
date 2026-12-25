@@ -1,0 +1,214 @@
+namespace adrenalina
+
+pub fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) {
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 132.0, w: 112.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.target_color_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    if rect_hit(menu_radius_slider(p), mx, my) {
+        m.drag_id = DRAG_TARGET_RADIUS
+        return
+    }
+    for i in 0..2 {
+        let r = UiRect { x: p.x + 524.0 + i.to_f64() * 108.0, y: p.y + 183.0, w: 98.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            let d = if i == 0 { -0.05 } else { 0.05 }
+            cfg.target_radius = cfg.target_radius + d
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 238.0, w: 112.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.bg_theme_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..3 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 150.0 + idx.to_f64() * 116.0, y: p.y + 276.0, w: 108.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.grid_mode = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 150.0 + idx.to_f64() * 98.0, y: p.y + 312.0, w: 90.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.ui_accent_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 144.0, y: p.y + 368.0, w: 136.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.crosshair_style = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 58.0, y: p.y + 418.0, w: 50.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.crosshair_color_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    let sz_m = UiRect { x: p.x + 390.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    let sz_p = UiRect { x: p.x + 440.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    if rect_hit(sz_m, mx, my) {
+        cfg.crosshair_size = cfg.crosshair_size - 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    if rect_hit(sz_p, mx, my) {
+        cfg.crosshair_size = cfg.crosshair_size + 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    let gp_m = UiRect { x: p.x + 498.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    let gp_p = UiRect { x: p.x + 548.0, y: p.y + 418.0, w: 46.0, h: 26.0 }
+    if rect_hit(gp_m, mx, my) {
+        cfg.crosshair_gap = cfg.crosshair_gap - 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    if rect_hit(gp_p, mx, my) {
+        cfg.crosshair_gap = cfg.crosshair_gap + 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    let ol_r = UiRect { x: p.x + 606.0, y: p.y + 418.0, w: 130.0, h: 26.0 }
+    if rect_hit(ol_r, mx, my) {
+        cfg.crosshair_outline = if cfg.crosshair_outline == 0 { 1 } else { 0 }
+        m.dirty = true
+        return
+    }
+}
+
+priv fn round_dur_from_idx(idx: i32) -> i32 {
+    match idx { 0 => 30, 1 => 60, 2 => 90, _ => 120 }
+}
+
+priv fn fps_cap_from_idx(idx: i32) -> i32 {
+    match idx { 0 => 0, 1 => 144, 2 => 240, 3 => 300, 4 => 360, _ => 500 }
+}
+
+priv fn sfx_vol_from_idx(idx: i32) -> f64 {
+    match idx { 0 => 0.0, 1 => 0.40, 2 => 0.70, _ => 1.0 }
+}
+
+priv fn music_vol_from_idx(idx: i32) -> f64 {
+    match idx { 0 => 0.0, 1 => 0.15, 2 => 0.30, _ => 0.50 }
+}
+
+priv fn music_bpm_from_idx(idx: i32) -> i32 {
+    match idx { 0 => 120, 1 => 150, 2 => 165, 3 => 180, _ => 200 }
+}
+
+pub fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) -> i32 {
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 62.0, y: p.y + 136.0, w: 56.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.round_duration_s = round_dur_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..2 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 304.0 + idx.to_f64() * 108.0, y: p.y + 136.0, w: 100.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.fullscreen = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..2 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 566.0 + idx.to_f64() * 88.0, y: p.y + 136.0, w: 82.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.show_fps = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 134.0 + idx.to_f64() * 101.0, y: p.y + 186.0, w: 94.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.fps_cap = fps_cap_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 80.0 + idx.to_f64() * 72.0, y: p.y + 240.0, w: 66.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.audio_volume = sfx_vol_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 442.0 + idx.to_f64() * 74.0, y: p.y + 240.0, w: 68.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.music_volume = music_vol_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..5 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 80.0 + idx.to_f64() * 132.0, y: p.y + 286.0, w: 124.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.music_bpm = music_bpm_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    let diag_btn = UiRect { x: p.x + 616.0, y: p.y + 330.0, w: 120.0, h: 26.0 }
+    if rect_hit(diag_btn, mx, my) {
+        m.show_diag = !m.show_diag
+        return ACT_NONE
+    }
+    if m.show_diag {
+        let vsync_btn = UiRect { x: p.x + 586.0, y: p.y + 394.0, w: 136.0, h: 22.0 }
+        if rect_hit(vsync_btn, mx, my) {
+            cfg.vsync = if cfg.vsync == 0 { 1 } else { 0 }
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    let btn_reset = UiRect { x: p.x + 24.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
+    if rect_hit(btn_reset, mx, my) {
+        return ACT_RESET_CFG
+    }
+    let btn_quit = UiRect { x: p.x + 390.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
+    if rect_hit(btn_quit, mx, my) {
+        return ACT_QUIT
+    }
+    ACT_NONE
+}

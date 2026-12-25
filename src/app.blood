@@ -36,6 +36,8 @@ priv fn reset_active_scenario(
     mut dyn_scen: DynamicScenario,
     now_ns: u64
 ) needs { AdTelem } {
+    static_set_difficulty(mut scen, cfg.difficulty)
+    dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
     if cfg.scenario_idx == SCENARIO_STATIC {
         static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
     } else {
@@ -128,7 +130,11 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
 
     let t0_ns = AdHost.qpc_ns()
     let scen = static_new(t0_ns ^ 0x5A17C0DE, cfg.round_duration_s, cfg.target_radius)
+    static_set_difficulty(mut scen, cfg.difficulty)
+    static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, t0_ns)
     let dyn_scen = dyn_new(if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, t0_ns ^ 0xB16B00B5, cfg.round_duration_s, cfg.target_radius)
+    dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
+    dyn_reset(mut dyn_scen, if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, cfg.round_duration_s, cfg.target_radius, t0_ns)
     let menu = menu_new()
     menu.open = start_menu_open
     menu.tab = if start_tab >= 0 && start_tab <= 4 { start_tab } else { 0 }
@@ -152,6 +158,8 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
     let prev_vol = cfg.audio_volume
     let prev_music_vol = cfg.music_volume
     let prev_music_bpm = cfg.music_bpm
+    let prev_diff = cfg.difficulty
+    let shot_sfx_cd_ns: u64 = 0
     let flick_path: Vec<AngPos> = []
     let flick_times: Vec<u64> = []
     let flick_start_ns = t0_ns
@@ -171,8 +179,12 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         menu_tick(mut menu, dt_ns.to_f64() / 1000000.0)
 
         while AdHost.pop_key_event(mut key_ev) != 0 {
-            if key_ev.vk == VK_MENU {
+            if menu.open && menu.edit_field != EDIT_NONE && key_ev.ch != 0 && key_ev.down != 0 {
+                let _consumed = menu_edit_char(mut menu, mut cfg, key_ev.ch)
+            } else if key_ev.vk == VK_MENU {
                 alt_down = key_ev.down != 0
+            } else if menu.open && menu.edit_field != EDIT_NONE && key_ev.vk != 0 {
+                // Swallow keydown shortcuts (R, SPACE, ESC, TAB, F-keys) while typing numbers.
             } else if key_ev.down != 0 && key_ev.repeat == 0 {
                 if key_ev.vk == VK_ESCAPE || key_ev.vk == VK_TAB {
                     menu.open = !menu.open
@@ -413,12 +425,22 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
                     }
                 } else {
                     let ev = dyn_step(mut dyn_scen, dt_ns, lmb_down && focused, now_ns)
-                    if ev {
-                        if cfg.scenario_idx == SCENARIO_SWITCH {
-                            AdAudio.play_kill()
+                    if lmb_down && focused {
+                        if shot_sfx_cd_ns <= dt_ns {
+                            shot_sfx_cd_ns = 75000000
+                            if dyn_scen.was_on_target {
+                                AdAudio.play_track_hit()
+                            } else {
+                                AdAudio.play_shot()
+                            }
                         } else {
-                            AdAudio.play_hit()
+                            shot_sfx_cd_ns -= dt_ns
                         }
+                    } else {
+                        shot_sfx_cd_ns = 0
+                    }
+                    if ev && cfg.scenario_idx == SCENARIO_SWITCH {
+                        AdAudio.play_kill()
                     }
                     if dyn_scen.finished && !saved_round {
                         saved_round = true
@@ -453,6 +475,11 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         if cfg.music_bpm != prev_music_bpm {
             prev_music_bpm = cfg.music_bpm
             AdMusic.set_bpm(cfg.music_bpm)
+        }
+        if cfg.difficulty != prev_diff {
+            prev_diff = cfg.difficulty
+            static_set_difficulty(mut scen, cfg.difficulty)
+            dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
         }
 
         let sky = bg_sky_rgb(cfg.bg_theme_idx)

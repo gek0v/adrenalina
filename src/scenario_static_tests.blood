@@ -138,3 +138,16 @@ test "static_reset and static_set_radius restore clean state" {
     assert st_approx_eq(s.targets[0].radius, 0.45, 0.0001)
     assert st_approx_eq(static_accuracy_pct(s), 100.0, 0.001)
 }
+
+test "static difficulty scales target radius across easy med hard" {
+    let s = static_new(7, 60, 0.55)
+    static_set_difficulty(mut s, 0)
+    let r_easy = s.target_radius
+    static_set_difficulty(mut s, 1)
+    let r_med = s.target_radius
+    static_set_difficulty(mut s, 2)
+    let r_hard = s.target_radius
+    assert r_easy > r_med
+    assert r_med > r_hard
+    assert st_approx_eq(s.targets[0].radius, r_hard, 0.0001)
+}

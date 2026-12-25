@@ -82,38 +82,43 @@ test "tab2 toggles fullscreen and fps cap presets" {
     let cfg = default_config()
     let p = menu_panel_rect(1280.0, 720.0)
 
-    // Click FULLSCR button (idx 1 at p.x + 634, p.y + 150)
-    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 650.0, my: p.y + 165.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click FULLSCR button (idx 1 at p.x + 412, p.y + 136)
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 430.0, my: p.y + 150.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.fullscreen == 1
     assert m.dirty
 
-    // Click 240 FPS cap preset (idx 2 at p.x + 206 + 2*89, p.y + 196)
-    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 206.0 + 2.0 * 89.0 + 20.0, my: p.y + 208.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click 240 FPS cap preset (idx 2 at p.x + 134 + 2*101, p.y + 186)
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 134.0 + 2.0 * 101.0 + 20.0, my: p.y + 200.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.fps_cap == 240
 
     // Click UNLIM (idx 0)
-    let _a3 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 220.0, my: p.y + 208.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    let _a3 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 150.0, my: p.y + 200.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.fps_cap == 0
 
-    // Click SFX OFF (idx 0 at p.x + 76, p.y + 230)
-    let _a4 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 90.0, my: p.y + 242.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click SFX OFF (idx 0 at p.x + 80, p.y + 240)
+    let _a4 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 96.0, my: p.y + 252.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert std.f64.abs(cfg.audio_volume - 0.0) < 0.001
 
-    // Click SFX 70% (idx 2 at p.x + 76 + 2*72, p.y + 230)
-    let _a5 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 76.0 + 2.0 * 72.0 + 20.0, my: p.y + 242.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click SFX 70% (idx 2 at p.x + 80 + 2*72, p.y + 240)
+    let _a5 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 80.0 + 2.0 * 72.0 + 20.0, my: p.y + 252.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert std.f64.abs(cfg.audio_volume - 0.70) < 0.001
 
-    // Click MUSIC 50% (idx 3 at p.x + 456 + 3*72, p.y + 230)
-    let _a6 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 456.0 + 3.0 * 72.0 + 20.0, my: p.y + 242.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click MUSIC 50% (idx 3 at p.x + 442 + 3*74, p.y + 240)
+    let _a6 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 442.0 + 3.0 * 74.0 + 20.0, my: p.y + 252.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert std.f64.abs(cfg.music_volume - 0.50) < 0.001
 
-    // Click 180 BPM (idx 3 at p.x + 76 + 3*134, p.y + 261)
-    let _a7 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 76.0 + 3.0 * 134.0 + 20.0, my: p.y + 272.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click 180 BPM (idx 3 at p.x + 80 + 3*132, p.y + 286)
+    let _a7 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 80.0 + 3.0 * 132.0 + 20.0, my: p.y + 298.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.music_bpm == 180
 
-    // Click 120 BPM (idx 0 at p.x + 76, p.y + 261)
-    let _a8 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 96.0, my: p.y + 272.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    // Click 120 BPM (idx 0 at p.x + 80, p.y + 286)
+    let _a8 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 96.0, my: p.y + 298.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert cfg.music_bpm == 120
+
+    // Toggle DIAG drawer (at p.x + 616, p.y + 330)
+    assert !m.show_diag
+    let _a9 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 640.0, my: p.y + 342.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.show_diag
 }
 
 test "tab4 history filter pills update filter" {
@@ -128,6 +133,52 @@ test "tab4 history filter pills update filter" {
     let f_all = history_filter_pill_rect(p, 0)
     let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: f_all.x + 12.0, my: f_all.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert m.history_filter == -1
+}
+
+test "dpi and sens text inputs edit commit and cancel cleanly" {
+    let m = menu_new()
+    m.open = true
+    m.tab = 0
+    let cfg = default_config()
+    let p = menu_panel_rect(1280.0, 720.0)
+
+    let db = menu_dpi_box_rect(p)
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: db.x + 10.0, my: db.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.edit_field == EDIT_DPI
+    m.edit_buf = ""
+    assert menu_edit_char(mut m, mut cfg, 49) // '1'
+    assert menu_edit_char(mut m, mut cfg, 50) // '2'
+    assert menu_edit_char(mut m, mut cfg, 48) // '0'
+    assert menu_edit_char(mut m, mut cfg, 48) // '0'
+    assert menu_edit_char(mut m, mut cfg, 13) // Enter
+    assert m.edit_field == EDIT_NONE
+    assert std.f64.abs(cfg.dpi - 1200.0) < 0.01
+
+    let sb = menu_sens_box_rect(p)
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: sb.x + 10.0, my: sb.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.edit_field == EDIT_SENS
+    m.edit_buf = ""
+    assert menu_edit_char(mut m, mut cfg, 48) // '0'
+    assert menu_edit_char(mut m, mut cfg, 46) // '.'
+    assert menu_edit_char(mut m, mut cfg, 52) // '4'
+    assert menu_edit_char(mut m, mut cfg, 53) // '5'
+    assert menu_edit_char(mut m, mut cfg, 13) // Enter
+    assert std.f64.abs(cfg.sens - 0.45) < 0.001
+}
+
+test "tab3 difficulty buttons and tab1 ui accent work" {
+    let m = menu_new()
+    m.open = true
+    m.tab = 3
+    let cfg = default_config()
+    let p = menu_panel_rect(1280.0, 720.0)
+    let d_hard = menu_difficulty_rect(p, 2)
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: d_hard.x + 12.0, my: d_hard.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.difficulty == 2
+
+    m.tab = 1
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 150.0 + 2.0 * 98.0 + 20.0, my: p.y + 322.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.ui_accent_idx == 2
 }
 
 test "tab3 scenario card switches scenario" {

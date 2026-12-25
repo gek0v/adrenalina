@@ -47,6 +47,18 @@ pub struct StaticScenario {
     pub rng_state: u64
     pub next_id: u64
     pub target_radius: f64
+    pub base_radius: f64
+    pub difficulty: i32
+}
+
+fn static_norm_diff(diff: i32) -> i32 {
+    if diff <= 0 { 0 } else { if diff >= 2 { 2 } else { 1 } }
+}
+
+fn static_eff_radius(base_radius: f64, diff: i32) -> f64 {
+    let b = clamp_radius(base_radius)
+    let mult = match static_norm_diff(diff) { 0 => 1.35, 2 => 0.72, _ => 1.00 }
+    std.f64.clamp(b * mult, 0.22, 1.45)
 }
 
 @overflow(wrap)
@@ -202,6 +214,8 @@ pub fn static_new(seed: u64, duration_s: i32, radius: f64) -> StaticScenario {
         rng_state: init_seed,
         next_id: 1,
         target_radius: r,
+        base_radius: r,
+        difficulty: 1,
     }
     static_reset(mut s, dur, r, 0)
     s
@@ -209,7 +223,8 @@ pub fn static_new(seed: u64, duration_s: i32, radius: f64) -> StaticScenario {
 
 pub fn static_reset(mut s: StaticScenario, duration_s: i32, radius: f64, now_ns: u64) {
     s.round_duration_s = if duration_s <= 0 { 60 } else { duration_s }
-    s.target_radius = clamp_radius(radius)
+    s.base_radius = clamp_radius(radius)
+    s.target_radius = static_eff_radius(s.base_radius, s.difficulty)
     s.cam_yaw_deg = 0.0
     s.cam_pitch_deg = 0.0
     s.elapsed_ns = 0
@@ -239,12 +254,22 @@ pub fn static_reset(mut s: StaticScenario, duration_s: i32, radius: f64, now_ns:
 }
 
 pub fn static_set_radius(mut s: StaticScenario, radius: f64) {
-    let r = clamp_radius(radius)
+    s.base_radius = clamp_radius(radius)
+    let r = static_eff_radius(s.base_radius, s.difficulty)
     s.target_radius = r
     for i in 0..s.targets.len() {
         let t = s.targets[i]
         t.radius = r
         s.targets[i] = t
+    }
+}
+
+pub fn static_set_difficulty(mut s: StaticScenario, diff: i32) {
+    s.difficulty = static_norm_diff(diff)
+    let r = static_eff_radius(s.base_radius, s.difficulty)
+    s.target_radius = r
+    for t in mut s.targets {
+        t.radius = r
     }
 }
 

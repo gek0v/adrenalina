@@ -21,6 +21,11 @@ pub const DRAG_TARGET_RADIUS: i32 = 4
 pub const DRAG_CROSS_SIZE: i32 = 5
 pub const DRAG_CROSS_GAP: i32 = 6
 
+// Editable numeric text field IDs
+pub const EDIT_NONE: i32 = 0
+pub const EDIT_DPI: i32 = 1
+pub const EDIT_SENS: i32 = 2
+
 @derive(Copy)
 pub struct UiRect {
     pub x: f64
@@ -29,7 +34,6 @@ pub struct UiRect {
     pub h: f64
 }
 
-@derive(Copy)
 pub struct MenuState {
     pub open: bool
     pub tab: i32
@@ -38,6 +42,9 @@ pub struct MenuState {
     pub dirty: bool
     pub save_toast_ms: f64
     pub history_filter: i32
+    pub show_diag: bool
+    pub edit_field: i32
+    pub edit_buf: str
 }
 
 @derive(Copy)
@@ -51,7 +58,78 @@ pub struct MenuInput {
 }
 
 pub fn menu_new() -> MenuState {
-    MenuState { open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false, save_toast_ms: 0.0, history_filter: -1 }
+    MenuState {
+        open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false,
+        save_toast_ms: 0.0, history_filter: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: ""
+    }
+}
+
+pub fn menu_commit_edit(mut m: MenuState, mut cfg: AppConfig) {
+    if m.edit_field == EDIT_NONE {
+        return
+    }
+    let trimmed = m.edit_buf.trim()
+    if !trimmed.is_empty() {
+        let parsed = try {
+            std.num.parse_f64(trimmed)?
+        } catch {
+            std.Malformed { .. } => -1.0
+        }
+        if parsed > 0.0 {
+            if m.edit_field == EDIT_DPI {
+                cfg.dpi = parsed
+            } else if m.edit_field == EDIT_SENS {
+                cfg.sens = parsed
+            }
+            cfg = config_clamp(cfg)
+            m.dirty = true
+        }
+    }
+    m.edit_field = EDIT_NONE
+    m.edit_buf = ""
+}
+
+pub fn menu_edit_char(mut m: MenuState, mut cfg: AppConfig, ch: u32) -> bool {
+    if m.edit_field == EDIT_NONE {
+        return false
+    }
+    if ch == 13 {
+        menu_commit_edit(mut m, mut cfg)
+        return true
+    }
+    if ch == 27 {
+        m.edit_field = EDIT_NONE
+        m.edit_buf = ""
+        return true
+    }
+    if ch == 8 {
+        let n = m.edit_buf.len()
+        if n > 0 {
+            m.edit_buf = m.edit_buf[0..(n - 1)].clone()
+        }
+        return true
+    }
+    if ch >= 48 && ch <= 57 && m.edit_buf.len() < 8 {
+        let digit = match ch {
+            48 => "0"
+            49 => "1"
+            50 => "2"
+            51 => "3"
+            52 => "4"
+            53 => "5"
+            54 => "6"
+            55 => "7"
+            56 => "8"
+            _ => "9"
+        }
+        m.edit_buf.push(digit)
+        return true
+    }
+    if ch == 46 && !m.edit_buf.contains(".") && m.edit_buf.len() < 7 {
+        m.edit_buf.push(".")
+        return true
+    }
+    true
 }
 
 pub fn menu_tick(mut m: MenuState, dt_ms: f64) {
@@ -123,10 +201,22 @@ pub fn menu_scenario_card_rect(p: UiRect, idx: i32) -> UiRect {
     let row = (idx / 2).to_f64()
     UiRect {
         x: p.x + 24.0 + col * 364.0,
-        y: p.y + 128.0 + row * 172.0,
+        y: p.y + 146.0 + row * 160.0,
         w: 348.0,
-        h: 154.0,
+        h: 148.0,
     }
+}
+
+pub fn menu_difficulty_rect(p: UiRect, idx: i32) -> UiRect {
+    UiRect { x: p.x + 148.0 + idx.to_f64() * 96.0, y: p.y + 110.0, w: 88.0, h: 26.0 }
+}
+
+pub fn menu_dpi_box_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 150.0, y: p.y + 190.0, w: 104.0, h: 24.0 }
+}
+
+pub fn menu_sens_box_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 252.0, y: p.y + 270.0, w: 112.0, h: 24.0 }
 }
 
 pub fn menu_game_rect(p: UiRect, idx: i32) -> UiRect {
@@ -148,7 +238,7 @@ pub fn menu_fov_slider(p: UiRect) -> UiRect {
 }
 
 pub fn menu_radius_slider(p: UiRect) -> UiRect {
-    UiRect { x: p.x + 24.0, y: p.y + 208.0, w: 480.0, h: 20.0 }
+    UiRect { x: p.x + 24.0, y: p.y + 188.0, w: 480.0, h: 20.0 }
 }
 
 pub fn menu_cross_size_rect(p: UiRect) -> UiRect {
@@ -228,6 +318,19 @@ fn update_drag(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput, p: UiRect) 
 }
 
 fn handle_tab0_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) {
+    if rect_hit(menu_dpi_box_rect(p), mx, my) {
+        menu_commit_edit(mut m, mut cfg)
+        m.edit_field = EDIT_DPI
+        m.edit_buf = format_fixed(cfg.dpi, 0)
+        return
+    }
+    if rect_hit(menu_sens_box_rect(p), mx, my) {
+        menu_commit_edit(mut m, mut cfg)
+        m.edit_field = EDIT_SENS
+        m.edit_buf = format_fixed(cfg.sens, 3)
+        return
+    }
+    menu_commit_edit(mut m, mut cfg)
     for i in 0..7 {
         let idx = i.to_i32()
         if rect_hit(menu_game_rect(p, idx), mx, my) {
@@ -312,225 +415,6 @@ fn handle_tab0_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
     }
 }
 
-fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) {
-    for i in 0..6 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 144.0, w: 112.0, h: 32.0 }
-        if rect_hit(r, mx, my) {
-            cfg.target_color_idx = idx
-            m.dirty = true
-            return
-        }
-    }
-    if rect_hit(menu_radius_slider(p), mx, my) {
-        m.drag_id = DRAG_TARGET_RADIUS
-        return
-    }
-    for i in 0..2 {
-        let r = UiRect { x: p.x + 524.0 + i.to_f64() * 108.0, y: p.y + 203.0, w: 98.0, h: 28.0 }
-        if rect_hit(r, mx, my) {
-            let d = if i == 0 { -0.05 } else { 0.05 }
-            cfg.target_radius = cfg.target_radius + d
-            cfg = config_clamp(cfg)
-            m.dirty = true
-            return
-        }
-    }
-    for i in 0..6 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 264.0, w: 112.0, h: 34.0 }
-        if rect_hit(r, mx, my) {
-            cfg.bg_theme_idx = idx
-            m.dirty = true
-            return
-        }
-    }
-    for i in 0..3 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 150.0 + idx.to_f64() * 116.0, y: p.y + 318.0, w: 108.0, h: 28.0 }
-        if rect_hit(r, mx, my) {
-            cfg.grid_mode = idx
-            m.dirty = true
-            return
-        }
-    }
-    for i in 0..4 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 144.0, y: p.y + 378.0, w: 136.0, h: 30.0 }
-        if rect_hit(r, mx, my) {
-            cfg.crosshair_style = idx
-            m.dirty = true
-            return
-        }
-    }
-    for i in 0..6 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 58.0, y: p.y + 428.0, w: 50.0, h: 26.0 }
-        if rect_hit(r, mx, my) {
-            cfg.crosshair_color_idx = idx
-            m.dirty = true
-            return
-        }
-    }
-    let sz_m = UiRect { x: p.x + 390.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
-    let sz_p = UiRect { x: p.x + 440.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
-    if rect_hit(sz_m, mx, my) {
-        cfg.crosshair_size = cfg.crosshair_size - 1.0
-        cfg = config_clamp(cfg)
-        m.dirty = true
-        return
-    }
-    if rect_hit(sz_p, mx, my) {
-        cfg.crosshair_size = cfg.crosshair_size + 1.0
-        cfg = config_clamp(cfg)
-        m.dirty = true
-        return
-    }
-    let gp_m = UiRect { x: p.x + 498.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
-    let gp_p = UiRect { x: p.x + 548.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
-    if rect_hit(gp_m, mx, my) {
-        cfg.crosshair_gap = cfg.crosshair_gap - 1.0
-        cfg = config_clamp(cfg)
-        m.dirty = true
-        return
-    }
-    if rect_hit(gp_p, mx, my) {
-        cfg.crosshair_gap = cfg.crosshair_gap + 1.0
-        cfg = config_clamp(cfg)
-        m.dirty = true
-        return
-    }
-    let ol_r = UiRect { x: p.x + 606.0, y: p.y + 428.0, w: 130.0, h: 26.0 }
-    if rect_hit(ol_r, mx, my) {
-        cfg.crosshair_outline = if cfg.crosshair_outline == 0 { 1 } else { 0 }
-        m.dirty = true
-        return
-    }
-}
-
-fn fps_cap_from_idx(idx: i32) -> i32 {
-    match idx {
-        0 => 0
-        1 => 144
-        2 => 240
-        3 => 300
-        4 => 360
-        _ => 500
-    }
-}
-
-fn sfx_vol_from_idx(idx: i32) -> f64 {
-    match idx {
-        0 => 0.0
-        1 => 0.40
-        2 => 0.70
-        _ => 1.0
-    }
-}
-
-fn music_vol_from_idx(idx: i32) -> f64 {
-    match idx {
-        0 => 0.0
-        1 => 0.15
-        2 => 0.30
-        _ => 0.50
-    }
-}
-
-fn music_bpm_from_idx(idx: i32) -> i32 {
-    match idx {
-        0 => 120
-        1 => 150
-        2 => 165
-        3 => 180
-        _ => 200
-    }
-}
-
-fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) -> i32 {
-    for i in 0..4 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 52.0, y: p.y + 150.0, w: 48.0, h: 30.0 }
-        if rect_hit(r, mx, my) {
-            cfg.round_duration_s = round_duration_from_idx(idx)
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..2 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 248.0 + idx.to_f64() * 64.0, y: p.y + 150.0, w: 60.0, h: 30.0 }
-        if rect_hit(r, mx, my) {
-            cfg.vsync = idx
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..2 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 392.0 + idx.to_f64() * 60.0, y: p.y + 150.0, w: 56.0, h: 30.0 }
-        if rect_hit(r, mx, my) {
-            cfg.show_fps = idx
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..2 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 528.0 + idx.to_f64() * 106.0, y: p.y + 150.0, w: 102.0, h: 30.0 }
-        if rect_hit(r, mx, my) {
-            cfg.fullscreen = idx
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..6 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 206.0 + idx.to_f64() * 89.0, y: p.y + 196.0, w: 83.0, h: 28.0 }
-        if rect_hit(r, mx, my) {
-            cfg.fps_cap = fps_cap_from_idx(idx)
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..4 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 76.0 + idx.to_f64() * 72.0, y: p.y + 230.0, w: 66.0, h: 26.0 }
-        if rect_hit(r, mx, my) {
-            cfg.audio_volume = sfx_vol_from_idx(idx)
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..4 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 456.0 + idx.to_f64() * 72.0, y: p.y + 230.0, w: 64.0, h: 26.0 }
-        if rect_hit(r, mx, my) {
-            cfg.music_volume = music_vol_from_idx(idx)
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    for i in 0..5 {
-        let idx = i.to_i32()
-        let r = UiRect { x: p.x + 76.0 + idx.to_f64() * 134.0, y: p.y + 261.0, w: 124.0, h: 24.0 }
-        if rect_hit(r, mx, my) {
-            cfg.music_bpm = music_bpm_from_idx(idx)
-            m.dirty = true
-            return ACT_NONE
-        }
-    }
-    let btn_reset = UiRect { x: p.x + 24.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
-    if rect_hit(btn_reset, mx, my) {
-        return ACT_RESET_CFG
-    }
-    let btn_quit = UiRect { x: p.x + 390.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
-    if rect_hit(btn_quit, mx, my) {
-        return ACT_QUIT
-    }
-    ACT_NONE
-}
-
 pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 {
     if !m.open {
         m.drag_id = DRAG_NONE
@@ -542,18 +426,22 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
         for i in 0..5 {
             let idx = i.to_i32()
             if rect_hit(menu_tab_rect(p, idx), inp.mx, inp.my) {
+                menu_commit_edit(mut m, mut cfg)
                 m.tab = idx
                 m.drag_id = DRAG_NONE
                 return ACT_NONE
             }
         }
         if rect_hit(menu_footer_save(p), inp.mx, inp.my) {
+            menu_commit_edit(mut m, mut cfg)
             return ACT_SAVE
         }
         if rect_hit(menu_footer_restart(p), inp.mx, inp.my) {
+            menu_commit_edit(mut m, mut cfg)
             return ACT_RESTART
         }
         if rect_hit(menu_footer_resume(p), inp.mx, inp.my) {
+            menu_commit_edit(mut m, mut cfg)
             return ACT_RESUME
         }
         if m.tab == 0 {
@@ -563,6 +451,14 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
         } else if m.tab == 2 {
             action = handle_tab2_click(mut m, mut cfg, inp.mx, inp.my, p)
         } else if m.tab == 3 {
+            for d in 0..3 {
+                let d_idx = d.to_i32()
+                if rect_hit(menu_difficulty_rect(p, d_idx), inp.mx, inp.my) {
+                    cfg.difficulty = d_idx
+                    m.dirty = true
+                    return ACT_NONE
+                }
+            }
             for i in 0..4 {
                 let idx = i.to_i32()
                 if rect_hit(menu_scenario_card_rect(p, idx), inp.mx, inp.my) {

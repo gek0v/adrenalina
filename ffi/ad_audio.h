@@ -18,6 +18,8 @@ void ad_audio_play_hit(void);
 void ad_audio_play_miss(void);
 void ad_audio_play_kill(void);
 void ad_audio_play_round_done(void);
+void ad_audio_play_shot(void);
+void ad_audio_play_track_hit(void);
 
 // Cumulative WinMM audio error counter
 int32_t ad_audio_error_count(void);

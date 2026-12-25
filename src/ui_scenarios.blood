@@ -10,7 +10,28 @@ priv fn pillar_accent(idx: i32) -> (f32, f32, f32) {
 }
 
 pub fn draw_tab3_scenarios(cfg: AppConfig, p: UiRect) needs { AdHost } {
-    host_draw_str((p.x + 24.0).to_f32(), (p.y + 111.0).to_f32(), 1.0, 0.60, 0.72, 0.85, 1.0, "SELECT SCENARIO (OR PRESS F3 IN-GAME TO CYCLE) - AUTO-LOGS TO data/sessions/")
+    let acc = ui_accent_rgb(cfg.ui_accent_idx)
+    let ar_u = acc.r.to_f32()
+    let ag_u = acc.g.to_f32()
+    let ab_u = acc.b.to_f32()
+    host_draw_str((p.x + 24.0).to_f32(), (p.y + 118.0).to_f32(), 1.0, 0.66, 0.76, 0.88, 1.0, "DIFFICULTY:")
+    for d in 0..3 {
+        let di = d.to_i32()
+        let dr = menu_difficulty_rect(p, di)
+        let active_d = cfg.difficulty == di
+        let br: f32 = if active_d { ar_u * 0.34 } else { 0.12 }
+        let bg: f32 = if active_d { ag_u * 0.34 } else { 0.14 }
+        let bb: f32 = if active_d { ab_u * 0.34 } else { 0.19 }
+        let er: f32 = if active_d { ar_u } else { 0.24 }
+        let eg: f32 = if active_d { ag_u } else { 0.29 }
+        let eb: f32 = if active_d { ab_u } else { 0.38 }
+        AdHost.draw_rect(dr.x.to_f32(), dr.y.to_f32(), dr.w.to_f32(), dr.h.to_f32(), br, bg, bb, 0.96)
+        AdHost.draw_rect_border(dr.x.to_f32(), dr.y.to_f32(), dr.w.to_f32(), dr.h.to_f32(), if active_d { 1.8 } else { 1.0 }, er, eg, eb, 0.95)
+        let d_lbl = difficulty_name(di)
+        let dtw = d_lbl.len().to_f64() * 8.0 * 1.25
+        host_draw_str((dr.x + (dr.w - dtw) * 0.5).to_f32(), (dr.y + 8.0).to_f32(), 1.25, if active_d { 0.98 } else { 0.80 }, if active_d { 0.99 } else { 0.86 }, 1.0, 1.0, d_lbl)
+    }
+    host_draw_str((p.x + 632.0).to_f32(), (p.y + 118.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "F3: CYCLE MAP")
     for i in 0..4 {
         let idx = i.to_i32()
         let r = menu_scenario_card_rect(p, idx)
@@ -40,17 +61,17 @@ pub fn draw_tab3_scenarios(cfg: AppConfig, p: UiRect) needs { AdHost } {
         }
 
         // Title & 1-line description
-        host_draw_str((r.x + 14.0).to_f32(), (r.y + 48.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, scenario_full_name(idx))
-        host_draw_str((r.x + 14.0).to_f32(), (r.y + 74.0).to_f32(), 1.0, 0.68, 0.78, 0.88, 1.0, scenario_desc(idx))
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 46.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, scenario_full_name(idx))
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 72.0).to_f32(), 1.0, 0.68, 0.78, 0.88, 1.0, scenario_desc(idx))
 
         // Best score & PLAY footer
         let best = config_best_for(cfg, idx)
-        host_draw_str((r.x + 14.0).to_f32(), (r.y + 120.0).to_f32(), 1.0, 0.58, 0.72, 0.86, 1.0, "BEST: $best")
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 114.0).to_f32(), 1.0, 0.58, 0.72, 0.86, 1.0, "BEST: $best")
         let cta = if active { "RESUME >" } else { "PLAY >" }
-        AdHost.draw_rect((r.x + r.w - 110.0).to_f32(), (r.y + 110.0).to_f32(), 96.0, 28.0, ar * 0.25, ag * 0.25, ab * 0.25, 0.96)
-        AdHost.draw_rect_border((r.x + r.w - 110.0).to_f32(), (r.y + 110.0).to_f32(), 96.0, 28.0, 1.0, ar, ag, ab, 0.95)
+        AdHost.draw_rect((r.x + r.w - 110.0).to_f32(), (r.y + 104.0).to_f32(), 96.0, 28.0, ar * 0.25, ag * 0.25, ab * 0.25, 0.96)
+        AdHost.draw_rect_border((r.x + r.w - 110.0).to_f32(), (r.y + 104.0).to_f32(), 96.0, 28.0, 1.0, ar, ag, ab, 0.95)
         let cw = cta.len().to_f64() * 8.0
-        host_draw_str((r.x + r.w - 110.0 + (96.0 - cw) * 0.5).to_f32(), (r.y + 120.0).to_f32(), 1.0, 0.96, 0.99, 1.0, 1.0, cta)
+        host_draw_str((r.x + r.w - 110.0 + (96.0 - cw) * 0.5).to_f32(), (r.y + 114.0).to_f32(), 1.0, 0.96, 0.99, 1.0, 1.0, cta)
     }
 }
 
@@ -102,9 +123,10 @@ pub fn draw_round_summary(
     let rh: f64 = 268.0
     let rx = (sw - rw) * 0.5
     let ry = (sh - rh) * 0.5
+    let acc = ui_accent_rgb(cfg.ui_accent_idx)
     AdHost.draw_rect(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 0.06, 0.08, 0.11, 0.95)
-    AdHost.draw_rect_border(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 2.0, 0.22, 0.82, 0.98, 1.0)
-    host_draw_str((rx + 28.0).to_f32(), (ry + 18.0).to_f32(), 1.75, 0.30, 0.90, 1.0, 1.0, "ROUND DONE - ${scenario_name(cfg.scenario_idx)}")
+    AdHost.draw_rect_border(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 2.0, acc.r.to_f32(), acc.g.to_f32(), acc.b.to_f32(), 1.0)
+    host_draw_str((rx + 28.0).to_f32(), (ry + 18.0).to_f32(), 1.75, acc.r.to_f32(), acc.g.to_f32(), acc.b.to_f32(), 1.0, "ROUND DONE - ${scenario_name(cfg.scenario_idx)} [${difficulty_name(cfg.difficulty)}]")
     let best = config_best_for(cfg, cfg.scenario_idx)
 
     if cfg.scenario_idx == SCENARIO_STATIC {
