@@ -50,3 +50,48 @@ test "dpi calibration and fov mdm scaling" {
     assert edge > focal && edge < 0.6
     assert approx_eq(mdm_multiplier(103.0, 103.0, 0.0), 1.0, 0.0001)
 }
+
+test "game_fov_to_vfov_deg matches verified game conventions" {
+    let val_vfov = game_fov_to_vfov_deg(Game.Valorant, 103.0, 16.0 / 9.0)
+    assert approx_eq(val_vfov, 70.53, 0.05)
+
+    let cs2_vfov = game_fov_to_vfov_deg(Game.Cs2, 90.0, 16.0 / 9.0)
+    assert approx_eq(cs2_vfov, 73.74, 0.05)
+    let cs2_hfov_16_9 = vfov_to_hfov_deg(cs2_vfov, 16.0 / 9.0)
+    assert approx_eq(cs2_hfov_16_9, 106.26, 0.05)
+
+    let apex_vfov = game_fov_to_vfov_deg(Game.ApexLegends, 110.0, 16.0 / 9.0)
+    assert approx_eq(apex_vfov, 93.93, 0.05)
+
+    let r6_vfov = game_fov_to_vfov_deg(Game.RainbowSixSiege, 84.0, 16.0 / 9.0)
+    assert approx_eq(r6_vfov, 84.0, 0.0001)
+
+    let fn_vfov = game_fov_to_vfov_deg(Game.Fortnite, 80.0, 16.0 / 9.0)
+    assert approx_eq(fn_vfov, 50.53, 0.05)
+}
+
+test "hfov and vfov round trip" {
+    let aspect = 16.0 / 9.0
+    let h = 103.0
+    let v = hfov_to_vfov_deg(h, aspect)
+    let h_back = vfov_to_hfov_deg(v, aspect)
+    assert approx_eq(h_back, h, 0.0001)
+
+    let h43 = vfov_to_hfov_deg(hfov_to_vfov_deg(90.0, 4.0 / 3.0), 4.0 / 3.0)
+    assert approx_eq(h43, 90.0, 0.0001)
+}
+
+test "game index short name and fov metadata round trip" {
+    assert GAME_COUNT == 7
+    for i in 0..GAME_COUNT.to_i32() {
+        let g = game_from_index(i)
+        assert game_to_index(g) == i
+        assert game_short_name(g).len() > 0
+        assert game_fov_unit_label(g).len() > 0
+        let (lo, hi) = game_fov_range(g)
+        let def = game_default_fov(g)
+        assert lo <= def && def <= hi
+    }
+    assert game_from_index(-1) == Game.Valorant
+    assert game_from_index(99) == Game.Valorant
+}

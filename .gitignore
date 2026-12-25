@@ -17,6 +17,8 @@ __pycache__/
 
 # Local telemetry & model artifacts
 data/sessions/
+logs/
+adrenalina_config.cfg
 *.parquet
 *.onnx
 

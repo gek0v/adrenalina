@@ -1,0 +1,76 @@
+namespace adrenalina
+
+test "menu panel centers cleanly on 1280x720" {
+    let p = menu_panel_rect(1280.0, 720.0)
+    assert p.x == 260.0
+    assert p.y == 90.0
+    assert p.w == MENU_W
+    assert p.h == MENU_H
+    assert p.x + p.w <= 1280.0
+    assert p.y + p.h <= 720.0
+}
+
+test "menu tab switching and game preset selection preserves cm360" {
+    let m = menu_new()
+    m.open = true
+    let cfg = default_config()
+    let cm_before = config_cm_per_360(cfg)
+    let p = menu_panel_rect(1280.0, 720.0)
+
+    // Click tab 1 (VISUALS)
+    let t1 = menu_tab_rect(p, 1)
+    let a1 = menu_update(mut m, mut cfg, MenuInput { mx: t1.x + 10.0, my: t1.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert a1 == ACT_NONE
+    assert m.tab == 1
+
+    // Back to tab 0 (SENS & FOV)
+    let t0 = menu_tab_rect(p, 0)
+    let _a0 = menu_update(mut m, mut cfg, MenuInput { mx: t0.x + 10.0, my: t0.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.tab == 0
+
+    // Click CS2 game pill (index 1)
+    let g1 = menu_game_rect(p, 1)
+    let _ag = menu_update(mut m, mut cfg, MenuInput { mx: g1.x + 10.0, my: g1.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.game_idx == 1
+    assert cfg.game_fov == 90.0
+    assert std.f64.abs(config_cm_per_360(cfg) - cm_before) < 0.05
+    assert m.dirty
+}
+
+test "menu slider drag updates dpi and fov" {
+    let m = menu_new()
+    m.open = true
+    let cfg = config_set_game(default_config(), 1, true)
+    let p = menu_panel_rect(1280.0, 720.0)
+    let fov_r = menu_fov_slider(p)
+
+    // Start dragging FOV slider at 50%
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: fov_r.x + fov_r.w * 0.5, my: fov_r.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.drag_id == DRAG_FOV
+    assert std.f64.abs(cfg.game_fov - 85.0) <= 0.5
+
+    // Release drag
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: fov_r.x + fov_r.w * 0.5, my: fov_r.y + 10.0, down: false, pressed: false, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.drag_id == DRAG_NONE
+}
+
+test "menu footer buttons trigger expected actions" {
+    let m = menu_new()
+    m.open = true
+    let cfg = default_config()
+    let p = menu_panel_rect(1280.0, 720.0)
+
+    let s = menu_footer_save(p)
+    assert menu_update(mut m, mut cfg, MenuInput { mx: s.x + 10.0, my: s.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 }) == ACT_SAVE
+    let r = menu_footer_restart(p)
+    assert menu_update(mut m, mut cfg, MenuInput { mx: r.x + 10.0, my: r.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 }) == ACT_RESTART
+    let res = menu_footer_resume(p)
+    assert menu_update(mut m, mut cfg, MenuInput { mx: res.x + 10.0, my: res.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 }) == ACT_RESUME
+}
+
+test "format_fixed formats decimals cleanly" {
+    assert format_fixed(40.824, 2) == "40.82"
+    assert format_fixed(0.4, 3) == "0.400"
+    assert format_fixed(-1.25, 2) == "-1.25"
+    assert format_fixed(800.0, 0) == "800"
+}

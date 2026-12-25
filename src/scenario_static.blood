@@ -1,0 +1,426 @@
+namespace adrenalina
+
+pub const WALL_DIST: f64 = 22.0
+pub const WALL_WIDTH: f64 = 20.0
+pub const WALL_HEIGHT: f64 = 10.5
+pub const TARGET_COUNT: u64 = 6
+
+@derive(Copy)
+pub struct Target {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub radius: f64
+    pub active: bool
+    pub spawn_ns: u64
+    pub hit_flash: f64
+    pub id: u64
+}
+
+@derive(Copy)
+pub struct ShotFeedback {
+    pub hit: bool
+    pub along_deg: f64
+    pub cross_deg: f64
+    pub radial_deg: f64
+    pub ttk_ms: f64
+}
+
+pub struct StaticScenario {
+    pub targets: Vec<Target>
+    pub cam_yaw_deg: f64
+    pub cam_pitch_deg: f64
+    pub round_duration_s: i32
+    pub elapsed_ns: u64
+    pub running: bool
+    pub finished: bool
+    pub hits: i32
+    pub misses: i32
+    pub streak: i32
+    pub max_streak: i32
+    pub score: i32
+    pub avg_ttk_ms: f64
+    pub avg_overshoot_deg: f64
+    pub last_shot_pos: AngPos
+    pub last_target_pos: AngPos
+    pub last_hit_ns: u64
+    pub rng_state: u64
+    pub next_id: u64
+    pub target_radius: f64
+}
+
+@overflow(wrap)
+fn rng_next_u64(mut s: StaticScenario) -> u64 {
+    let x = if s.rng_state == 0 { 0x9E3779B97F4A7C15 } else { s.rng_state }
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    s.rng_state = x
+    x * 0x2545F4914F6CDD1D
+}
+
+fn rng_unit_f64(mut s: StaticScenario) -> f64 {
+    let r = rng_next_u64(mut s) >> 11
+    r.to_f64() / 9007199254740992.0
+}
+
+fn wrap_yaw_deg(yaw: f64) -> f64 {
+    let y = yaw
+    while y > 180.0 {
+        y -= 360.0
+    }
+    while y < -180.0 {
+        y += 360.0
+    }
+    y
+}
+
+fn clamp_radius(radius: f64) -> f64 {
+    if !std.f64.is_finite(radius) {
+        return 0.55
+    }
+    std.f64.clamp(radius, 0.25, 1.20)
+}
+
+/// Unit camera forward vector matching `d3d11_render.c`: `(cos(p)*sin(y), sin(p), cos(p)*cos(y))`.
+pub fn static_forward_vec(yaw_deg: f64, pitch_deg: f64) -> (f64, f64, f64) {
+    let y = deg_to_rad(yaw_deg)
+    let p = deg_to_rad(pitch_deg)
+    let cp = std.f64.cos(p)
+    (cp * std.f64.sin(y), std.f64.sin(p), cp * std.f64.cos(y))
+}
+
+fn dir_to_ang_pos(x: f64, y: f64, z: f64) -> AngPos {
+    let yaw = rad_to_deg(std.f64.atan2(x, z))
+    let horiz = std.f64.hypot(x, z)
+    let pitch = rad_to_deg(std.f64.atan2(y, horiz))
+    AngPos { yaw: yaw, pitch: pitch }
+}
+
+fn has_overlap(targets: [Target], skip_idx: u64, x: f64, y: f64, min_sep: f64) -> bool {
+    let min_sq = min_sep * min_sep
+    for i in 0..targets.len() {
+        if i == skip_idx {
+            continue
+        }
+        let t = targets[i]
+        if !t.active {
+            continue
+        }
+        let dx = x - t.x
+        let dy = y - t.y
+        if dx * dx + dy * dy < min_sq {
+            return true
+        }
+    }
+    false
+}
+
+fn pick_spawn_xy(mut s: StaticScenario, skip_idx: u64) -> (f64, f64) {
+    let r = s.target_radius
+    let margin = r + 0.85
+    let half_w = std.f64.max(WALL_WIDTH * 0.5 - margin, 1.0)
+    let half_h = std.f64.max(WALL_HEIGHT * 0.5 - margin, 1.0)
+    let min_sep_strict = r * 2.35
+    for _ in 0..64 {
+        let u = rng_unit_f64(mut s)
+        let v = rng_unit_f64(mut s)
+        let x = (u * 2.0 - 1.0) * half_w
+        let y = (v * 2.0 - 1.0) * half_h
+        if !has_overlap(s.targets, skip_idx, x, y, min_sep_strict) {
+            return (x, y)
+        }
+    }
+    let min_sep_tight = r * 2.05
+    for _ in 0..64 {
+        let u = rng_unit_f64(mut s)
+        let v = rng_unit_f64(mut s)
+        let x = (u * 2.0 - 1.0) * half_w
+        let y = (v * 2.0 - 1.0) * half_h
+        if !has_overlap(s.targets, skip_idx, x, y, min_sep_tight) {
+            return (x, y)
+        }
+    }
+    // Deterministic 3x2 grid fallback keeps targets separated even under worst-case RNG streaks.
+    let slot = (skip_idx + s.next_id) % TARGET_COUNT
+    let col = (slot % 3).to_f64() - 1.0
+    let row = (slot / 3).to_f64() - 0.5
+    (col * (half_w * 0.65), row * (half_h * 0.70))
+}
+
+fn spawn_target_at(mut s: StaticScenario, idx: u64, now_ns: u64, flash: f64) {
+    let (x, y) = pick_spawn_xy(mut s, idx)
+    let id = s.next_id
+    s.next_id += 1
+    s.targets[idx] = Target {
+        x: x,
+        y: y,
+        z: WALL_DIST,
+        radius: s.target_radius,
+        active: true,
+        spawn_ns: now_ns,
+        hit_flash: flash,
+        id: id,
+    }
+}
+
+pub fn static_new(seed: u64, duration_s: i32, radius: f64) -> StaticScenario {
+    let init_seed = if seed == 0 { 0xCAFEBABE12345678 } else { seed }
+    let dur = if duration_s <= 0 { 60 } else { duration_s }
+    let r = clamp_radius(radius)
+    let targets: Vec<Target> = Vec.with_capacity(TARGET_COUNT)
+    for _ in 0..TARGET_COUNT {
+        targets.push(Target {
+            x: 0.0,
+            y: 0.0,
+            z: WALL_DIST,
+            radius: r,
+            active: false,
+            spawn_ns: 0,
+            hit_flash: 0.0,
+            id: 0,
+        })
+    }
+    let s = StaticScenario {
+        targets: targets,
+        cam_yaw_deg: 0.0,
+        cam_pitch_deg: 0.0,
+        round_duration_s: dur,
+        elapsed_ns: 0,
+        running: false,
+        finished: false,
+        hits: 0,
+        misses: 0,
+        streak: 0,
+        max_streak: 0,
+        score: 0,
+        avg_ttk_ms: 0.0,
+        avg_overshoot_deg: 0.0,
+        last_shot_pos: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_target_pos: AngPos { yaw: 0.0, pitch: 0.0 },
+        last_hit_ns: 0,
+        rng_state: init_seed,
+        next_id: 1,
+        target_radius: r,
+    }
+    static_reset(mut s, dur, r, 0)
+    s
+}
+
+pub fn static_reset(mut s: StaticScenario, duration_s: i32, radius: f64, now_ns: u64) {
+    s.round_duration_s = if duration_s <= 0 { 60 } else { duration_s }
+    s.target_radius = clamp_radius(radius)
+    s.cam_yaw_deg = 0.0
+    s.cam_pitch_deg = 0.0
+    s.elapsed_ns = 0
+    s.running = false
+    s.finished = false
+    s.hits = 0
+    s.misses = 0
+    s.streak = 0
+    s.max_streak = 0
+    s.score = 0
+    s.avg_ttk_ms = 0.0
+    s.avg_overshoot_deg = 0.0
+    s.last_shot_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    s.last_target_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    s.last_hit_ns = now_ns
+    if s.rng_state == 0 {
+        s.rng_state = 0xCAFEBABE12345678
+    }
+    for i in 0..s.targets.len() {
+        let t = s.targets[i]
+        t.active = false
+        s.targets[i] = t
+    }
+    for i in 0..s.targets.len() {
+        spawn_target_at(mut s, i, now_ns, 0.0)
+    }
+}
+
+pub fn static_set_radius(mut s: StaticScenario, radius: f64) {
+    let r = clamp_radius(radius)
+    s.target_radius = r
+    for i in 0..s.targets.len() {
+        let t = s.targets[i]
+        t.radius = r
+        s.targets[i] = t
+    }
+}
+
+pub fn static_apply_look(mut s: StaticScenario, dyaw_deg: f64, dpitch_deg: f64) {
+    if std.f64.is_finite(dyaw_deg) {
+        s.cam_yaw_deg = wrap_yaw_deg(s.cam_yaw_deg + dyaw_deg)
+    }
+    if std.f64.is_finite(dpitch_deg) {
+        s.cam_pitch_deg = std.f64.clamp(s.cam_pitch_deg + dpitch_deg, -85.0, 85.0)
+    }
+}
+
+pub fn static_tick(mut s: StaticScenario, dt_ns: u64) {
+    let dt_s = dt_ns.to_f64() / 1000000000.0
+    for i in 0..s.targets.len() {
+        let t = s.targets[i]
+        if t.hit_flash > 0.0 {
+            let nf = t.hit_flash - dt_s * 5.0
+            t.hit_flash = if nf > 0.0 { nf } else { 0.0 }
+            s.targets[i] = t
+        }
+    }
+    if s.running && !s.finished {
+        s.elapsed_ns += dt_ns
+        let dur_ns = s.round_duration_s.to_u64() * 1000000000
+        if s.elapsed_ns >= dur_ns {
+            s.elapsed_ns = dur_ns
+            s.running = false
+            s.finished = true
+        }
+    }
+}
+
+fn find_ray_hit(targets: [Target], dx: f64, dy: f64, dz: f64) -> Option<u64> {
+    let best_idx: u64 = 0
+    let best_t: f64 = 1000000000.0
+    let found = false
+    for i in 0..targets.len() {
+        let tgt = targets[i]
+        if !tgt.active {
+            continue
+        }
+        let proj = tgt.x * dx + tgt.y * dy + tgt.z * dz
+        if proj <= 0.0 {
+            continue
+        }
+        let c_sq = tgt.x * tgt.x + tgt.y * tgt.y + tgt.z * tgt.z
+        let disc = proj * proj - (c_sq - tgt.radius * tgt.radius)
+        if disc >= 0.0 {
+            let hit_t = proj - std.f64.sqrt(disc)
+            if hit_t >= 0.0 && hit_t < best_t {
+                best_t = hit_t
+                best_idx = i
+                found = true
+            }
+        }
+    }
+    if found {
+        .Some(best_idx)
+    } else {
+        .None
+    }
+}
+
+fn find_nearest_target_ang(targets: [Target], shot_pos: AngPos) -> Option<AngPos> {
+    let best_dist: f64 = 1000000000.0
+    let best_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    let found = false
+    for i in 0..targets.len() {
+        let tgt = targets[i]
+        if !tgt.active {
+            continue
+        }
+        let pos = dir_to_ang_pos(tgt.x, tgt.y, tgt.z)
+        let d = std.f64.hypot(shot_pos.yaw - pos.yaw, shot_pos.pitch - pos.pitch)
+        if d < best_dist {
+            best_dist = d
+            best_pos = pos
+            found = true
+        }
+    }
+    if found {
+        .Some(best_pos)
+    } else {
+        .None
+    }
+}
+
+pub fn static_fire(mut s: StaticScenario, now_ns: u64) -> ShotFeedback {
+    if s.finished {
+        return ShotFeedback { hit: false, along_deg: 0.0, cross_deg: 0.0, radial_deg: 0.0, ttk_ms: 0.0 }
+    }
+    if !s.running {
+        s.running = true
+        s.elapsed_ns = 0
+        s.last_hit_ns = now_ns
+    }
+    let shot_pos = AngPos { yaw: s.cam_yaw_deg, pitch: s.cam_pitch_deg }
+    let (dx, dy, dz) = static_forward_vec(s.cam_yaw_deg, s.cam_pitch_deg)
+    let hit_opt = find_ray_hit(s.targets, dx, dy, dz)
+    if hit_opt is .Some(hit_idx) {
+        let tgt = s.targets[hit_idx]
+        let tgt_pos = dir_to_ang_pos(tgt.x, tgt.y, tgt.z)
+        let err = decompose_flick_error(s.last_target_pos, tgt_pos, shot_pos)
+        let ttk_ms = if s.hits > 0 && now_ns >= s.last_hit_ns {
+            (now_ns - s.last_hit_ns).to_f64() / 1000000.0
+        } else {
+            0.0
+        }
+        s.hits += 1
+        s.streak += 1
+        if s.streak > s.max_streak {
+            s.max_streak = s.streak
+        }
+        s.score += 100
+        if s.hits > 1 {
+            let n_ttk = (s.hits - 1).to_f64()
+            s.avg_ttk_ms = s.avg_ttk_ms + (ttk_ms - s.avg_ttk_ms) / n_ttk
+        }
+        let n_hits = s.hits.to_f64()
+        s.avg_overshoot_deg = s.avg_overshoot_deg + (err.along_path_deg - s.avg_overshoot_deg) / n_hits
+        s.last_shot_pos = shot_pos
+        s.last_target_pos = tgt_pos
+        s.last_hit_ns = now_ns
+        spawn_target_at(mut s, hit_idx, now_ns, 1.0)
+        return ShotFeedback {
+            hit: true,
+            along_deg: err.along_path_deg,
+            cross_deg: err.cross_path_deg,
+            radial_deg: err.radial_deg,
+            ttk_ms: ttk_ms,
+        }
+    }
+    s.misses += 1
+    s.streak = 0
+    s.score = if s.score >= 25 { s.score - 25 } else { 0 }
+    s.last_shot_pos = shot_pos
+    let nearest_opt = find_nearest_target_ang(s.targets, shot_pos)
+    if nearest_opt is .Some(nearest_pos) {
+        let err = decompose_flick_error(s.last_target_pos, nearest_pos, shot_pos)
+        return ShotFeedback {
+            hit: false,
+            along_deg: err.along_path_deg,
+            cross_deg: err.cross_path_deg,
+            radial_deg: err.radial_deg,
+            ttk_ms: 0.0,
+        }
+    }
+    ShotFeedback { hit: false, along_deg: 0.0, cross_deg: 0.0, radial_deg: 0.0, ttk_ms: 0.0 }
+}
+
+pub fn static_accuracy_pct(s: StaticScenario) -> f64 {
+    let total = s.hits + s.misses
+    if total <= 0 {
+        100.0
+    } else {
+        (s.hits.to_f64() / total.to_f64()) * 100.0
+    }
+}
+
+pub fn static_kpm(s: StaticScenario) -> f64 {
+    let elapsed_s = s.elapsed_ns.to_f64() / 1000000000.0
+    if elapsed_s <= 0.001 {
+        0.0
+    } else {
+        s.hits.to_f64() / (elapsed_s / 60.0)
+    }
+}
+
+pub fn static_time_remaining_s(s: StaticScenario) -> f64 {
+    let dur_s = s.round_duration_s.to_f64()
+    let elapsed_s = s.elapsed_ns.to_f64() / 1000000000.0
+    let rem = dur_s - elapsed_s
+    if rem > 0.0 {
+        rem
+    } else {
+        0.0
+    }
+}

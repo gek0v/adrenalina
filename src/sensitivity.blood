@@ -4,6 +4,7 @@ namespace adrenalina
 pub const CM_PER_360_NUMERATOR: f64 = 914.4
 pub const INCH_TO_CM: f64 = 2.54
 pub const R6_DEFAULT_MULTIPLIER_UNIT: f64 = 0.02
+pub const GAME_COUNT: u64 = 7
 
 @derive(Copy, Eq)
 pub enum Game {
@@ -105,4 +106,104 @@ pub fn mdm_multiplier(base_fov_deg: f64, zoom_fov_deg: f64, coeff_p: f64) -> f64
     }
     let scale = coeff_p * 0.5
     std.f64.atan(scale * tan_zoom) / std.f64.atan(scale * tan_base)
+}
+
+/// Maps a menu index (`0..6`) to a `Game`, clamping invalid indices to `Valorant`.
+pub fn game_from_index(idx: i32) -> Game {
+    match idx {
+        0 => Game.Valorant
+        1 => Game.Cs2
+        2 => Game.ApexLegends
+        3 => Game.Overwatch2
+        4 => Game.CallOfDuty
+        5 => Game.RainbowSixSiege
+        6 => Game.Fortnite
+        _ => Game.Valorant
+    }
+}
+
+/// Maps a `Game` to its stable menu index (`0..6`).
+pub fn game_to_index(game: Game) -> i32 {
+    match game {
+        Game.Valorant => 0
+        Game.Cs2 => 1
+        Game.ApexLegends => 2
+        Game.Overwatch2 => 3
+        Game.CallOfDuty => 4
+        Game.RainbowSixSiege => 5
+        Game.Fortnite => 6
+    }
+}
+
+/// Short HUD tag for a game preset.
+pub fn game_short_name(game: Game) -> str {
+    match game {
+        Game.Valorant => "VAL"
+        Game.Cs2 => "CS2"
+        Game.ApexLegends => "APEX"
+        Game.Overwatch2 => "OW2"
+        Game.CallOfDuty => "COD"
+        Game.RainbowSixSiege => "R6S"
+        Game.Fortnite => "FN"
+    }
+}
+
+/// Default native FOV value in each game's native convention.
+pub fn game_default_fov(game: Game) -> f64 {
+    match game {
+        Game.Valorant => 103.0
+        Game.Cs2 => 90.0
+        Game.ApexLegends => 110.0
+        Game.Overwatch2 => 103.0
+        Game.CallOfDuty => 105.0
+        Game.RainbowSixSiege => 84.0
+        Game.Fortnite => 80.0
+    }
+}
+
+/// Valid native FOV range `(min, max)` for a game. Equal bounds indicate a locked FOV.
+pub fn game_fov_range(game: Game) -> (f64, f64) {
+    match game {
+        Game.Valorant => (103.0, 103.0)
+        Game.Cs2 => (60.0, 110.0)
+        Game.ApexLegends => (70.0, 110.0)
+        Game.Overwatch2 => (80.0, 103.0)
+        Game.CallOfDuty => (60.0, 120.0)
+        Game.RainbowSixSiege => (60.0, 90.0)
+        Game.Fortnite => (80.0, 80.0)
+    }
+}
+
+/// Human-readable unit label describing a game's native FOV convention.
+pub fn game_fov_unit_label(game: Game) -> str {
+    match game {
+        Game.Valorant => "HFOV 16:9"
+        Game.Cs2 => "HFOV 4:3"
+        Game.ApexLegends => "HFOV 4:3"
+        Game.Overwatch2 => "HFOV 16:9"
+        Game.CallOfDuty => "HFOV 16:9"
+        Game.RainbowSixSiege => "VFOV"
+        Game.Fortnite => "HFOV 16:9"
+    }
+}
+
+/// Converts vertical FOV (deg) to horizontal FOV (deg) for a given aspect ratio.
+pub fn vfov_to_hfov_deg(vfov_deg: f64, aspect_ratio: f64) -> f64 requires vfov_deg > 0.0 && vfov_deg < 180.0 && aspect_ratio > 0.0 {
+    let half_v = deg_to_rad(vfov_deg * 0.5)
+    rad_to_deg(2.0 * std.f64.atan(std.f64.tan(half_v) * aspect_ratio))
+}
+
+/// Converts a game's native FOV setting into vertical FOV (deg) matching Hor+ scaling.
+pub fn game_fov_to_vfov_deg(game: Game, game_fov: f64, aspect_ratio: f64) -> f64 {
+    let safe_fov = std.f64.clamp(game_fov, 10.0, 170.0)
+    let _safe_aspect = if aspect_ratio > 0.1 { aspect_ratio } else { 16.0 / 9.0 }
+    match game {
+        Game.RainbowSixSiege => safe_fov
+        Game.Cs2 => hfov_to_vfov_deg(safe_fov, 4.0 / 3.0)
+        Game.ApexLegends => hfov_to_vfov_deg(safe_fov, 4.0 / 3.0)
+        Game.Valorant => hfov_to_vfov_deg(safe_fov, 16.0 / 9.0)
+        Game.Overwatch2 => hfov_to_vfov_deg(safe_fov, 16.0 / 9.0)
+        Game.CallOfDuty => hfov_to_vfov_deg(safe_fov, 16.0 / 9.0)
+        Game.Fortnite => hfov_to_vfov_deg(safe_fov, 16.0 / 9.0)
+    }
 }

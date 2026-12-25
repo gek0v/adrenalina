@@ -1,0 +1,140 @@
+namespace adrenalina
+
+fn st_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn aim_at_target(mut s: StaticScenario, idx: u64) {
+    let t = s.targets[idx]
+    let yaw = rad_to_deg(std.f64.atan2(t.x, t.z))
+    let horiz = std.f64.hypot(t.x, t.z)
+    let pitch = rad_to_deg(std.f64.atan2(t.y, horiz))
+    s.cam_yaw_deg = yaw
+    s.cam_pitch_deg = pitch
+}
+
+test "static_forward_vec matches expected right handed axes" {
+    let (fx0, fy0, fz0) = static_forward_vec(0.0, 0.0)
+    assert st_approx_eq(fx0, 0.0, 0.0001)
+    assert st_approx_eq(fy0, 0.0, 0.0001)
+    assert st_approx_eq(fz0, 1.0, 0.0001)
+
+    let (fx1, fy1, fz1) = static_forward_vec(90.0, 0.0)
+    assert st_approx_eq(fx1, 1.0, 0.0001)
+    assert st_approx_eq(fy1, 0.0, 0.0001)
+    assert st_approx_eq(fz1, 0.0, 0.0001)
+
+    let (fx2, fy2, fz2) = static_forward_vec(0.0, 90.0)
+    assert st_approx_eq(fx2, 0.0, 0.0001)
+    assert st_approx_eq(fy2, 1.0, 0.0001)
+    assert st_approx_eq(fz2, 0.0, 0.0001)
+}
+
+test "static spawn keeps six non overlapping targets inside wall" {
+    let s = static_new(1337, 60, 0.55)
+    assert s.targets.len() == TARGET_COUNT
+    assert !s.running
+    assert !s.finished
+    for i in 0..s.targets.len() {
+        let a = s.targets[i]
+        assert a.active
+        assert st_approx_eq(a.z, WALL_DIST, 0.0001)
+        assert std.f64.abs(a.x) <= WALL_WIDTH * 0.5 - a.radius
+        assert std.f64.abs(a.y) <= WALL_HEIGHT * 0.5 - a.radius
+        for j in (i + 1)..s.targets.len() {
+            let b = s.targets[j]
+            let dist = std.f64.hypot(a.x - b.x, a.y - b.y)
+            assert dist >= a.radius + b.radius
+        }
+    }
+}
+
+test "static_fire hits centered target respawns without overlap and tracks ttk" {
+    let s = static_new(42, 60, 0.55)
+    let old_id = s.targets[0].id
+    aim_at_target(mut s, 0)
+    let fb1 = static_fire(mut s, 1000000000)
+    assert fb1.hit
+    assert s.running
+    assert s.hits == 1
+    assert s.misses == 0
+    assert s.score == 100
+    assert s.streak == 1
+    assert s.targets[0].id != old_id
+    assert st_approx_eq(fb1.radial_deg, 0.0, 0.01)
+
+    for i in 1..s.targets.len() {
+        let dist = std.f64.hypot(s.targets[0].x - s.targets[i].x, s.targets[0].y - s.targets[i].y)
+        assert dist >= s.targets[0].radius + s.targets[i].radius
+    }
+
+    aim_at_target(mut s, 1)
+    let fb2 = static_fire(mut s, 1350000000)
+    assert fb2.hit
+    assert s.hits == 2
+    assert s.score == 200
+    assert s.streak == 2
+    assert s.max_streak == 2
+    assert st_approx_eq(fb2.ttk_ms, 350.0, 0.1)
+    assert st_approx_eq(s.avg_ttk_ms, 350.0, 0.1)
+}
+
+test "static_fire misses off target and clamps score non negative" {
+    let s = static_new(99, 60, 0.55)
+    static_apply_look(mut s, 85.0, 40.0)
+    let fb = static_fire(mut s, 500000000)
+    assert !fb.hit
+    assert s.misses == 1
+    assert s.hits == 0
+    assert s.streak == 0
+    assert s.score == 0
+    assert st_approx_eq(static_accuracy_pct(s), 0.0, 0.001)
+}
+
+test "static_tick advances timer decays hit flash and finishes round" {
+    let s = static_new(7, 30, 0.55)
+    aim_at_target(mut s, 0)
+    let fb = static_fire(mut s, 100000000)
+    assert fb.hit
+    assert s.targets[0].hit_flash > 0.9
+
+    static_tick(mut s, 500000000)
+    assert s.running
+    assert !s.finished
+    assert st_approx_eq(s.targets[0].hit_flash, 0.0, 0.0001)
+    assert st_approx_eq(static_time_remaining_s(s), 29.5, 0.01)
+
+    static_tick(mut s, 29500000000)
+    assert !s.running
+    assert s.finished
+    assert st_approx_eq(static_time_remaining_s(s), 0.0, 0.0001)
+    assert st_approx_eq(static_kpm(s), 2.0, 0.01)
+
+    let after = static_fire(mut s, 40000000000)
+    assert !after.hit
+    assert s.hits == 1
+    assert s.misses == 0
+}
+
+test "static_reset and static_set_radius restore clean state" {
+    let s = static_new(123, 60, 0.55)
+    aim_at_target(mut s, 0)
+    let _fb = static_fire(mut s, 1000000)
+    static_set_radius(mut s, 0.85)
+    assert st_approx_eq(s.targets[2].radius, 0.85, 0.0001)
+
+    static_reset(mut s, 90, 0.45, 2000000)
+    assert s.round_duration_s == 90
+    assert !s.running
+    assert !s.finished
+    assert s.hits == 0
+    assert s.misses == 0
+    assert s.score == 0
+    assert s.streak == 0
+    assert s.max_streak == 0
+    assert st_approx_eq(s.cam_yaw_deg, 0.0, 0.0001)
+    assert st_approx_eq(s.cam_pitch_deg, 0.0, 0.0001)
+    assert st_approx_eq(s.target_radius, 0.45, 0.0001)
+    assert st_approx_eq(s.targets[0].radius, 0.45, 0.0001)
+    assert st_approx_eq(static_accuracy_pct(s), 100.0, 0.001)
+}

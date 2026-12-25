@@ -1,0 +1,82 @@
+namespace adrenalina
+
+@repr(C)
+@derive(Copy)
+pub struct AdRawEvent {
+    pub t_ns: u64
+    pub dx: i32
+    pub dy: i32
+    pub btn_mask: u16
+    pub flags: u16
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AdKeyEvent {
+    pub vk: u32
+    pub ch: u32
+    pub down: u8
+    pub repeat: u8
+    pub pad: u16
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AdPerfStats {
+    pub fps: f32
+    pub frametime_ms: f32
+    pub frametime_max_ms: f32
+    pub frametime_p99_ms: f32
+    pub raw_events_sec: u32
+    pub raw_overflows: u32
+    pub d3d_errors: u32
+    pub input_errors: u32
+    pub frame_count: u64
+    pub tearing: i32
+    pub debug_layer: i32
+    pub vsync: i32
+}
+
+pub extern service AdHost {
+    fn init(width: i32, height: i32) -> i32 = "ad_host_init"
+    fn shutdown() = "ad_host_shutdown"
+    fn poll() -> i32 = "ad_host_poll"
+    fn qpc_ns() -> u64 = "ad_host_qpc_ns"
+    fn width() -> i32 = "ad_host_width"
+    fn height() -> i32 = "ad_host_height"
+    fn is_focused() -> i32 = "ad_host_is_focused"
+    fn set_cursor_locked(locked: i32) = "ad_host_set_cursor_locked"
+    fn log_msg(level: i32, msg: [u8]) = "ad_host_log"
+    fn pop_raw_event(mut ev: AdRawEvent) -> i32 = "ad_host_pop_raw_event"
+    fn pop_key_event(mut ev: AdKeyEvent) -> i32 = "ad_host_pop_key_event"
+    fn mouse_ui_state(mut x: i32, mut y: i32, mut down: u32, mut pressed: u32, mut wheel: i32) -> i32 = "ad_host_mouse_ui_state"
+    fn raw_overflows() -> i32 = "ad_host_raw_overflows"
+    fn input_error_count() -> u32 = "ad_host_input_error_count"
+    fn gpu_error_count() -> u32 = "ad_host_gpu_error_count"
+    fn tearing_supported() -> i32 = "ad_host_tearing_supported"
+    fn get_perf(mut out: AdPerfStats) = "ad_host_get_perf"
+    fn begin_frame(
+        bg_r: f32, bg_g: f32, bg_b: f32,
+        wall_r: f32, wall_g: f32, wall_b: f32,
+        grid_r: f32, grid_g: f32, grid_b: f32,
+        cam_yaw_deg: f32, cam_pitch_deg: f32, vfov_deg: f32,
+        wall_dist: f32, wall_w: f32, wall_h: f32,
+        grid_mode: i32
+    ) = "ad_host_begin_frame"
+    fn draw_sphere(x: f32, y: f32, z: f32, radius: f32, r: f32, g: f32, b: f32, flash: f32) = "ad_host_draw_sphere"
+    fn draw_rect(x: f32, y: f32, w: f32, h: f32, r: f32, g: f32, b: f32, a: f32) = "ad_host_draw_rect"
+    fn draw_rect_border(x: f32, y: f32, w: f32, h: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32) = "ad_host_draw_rect_border"
+    fn draw_text(x: f32, y: f32, scale: f32, r: f32, g: f32, b: f32, a: f32, msg: [u8]) = "ad_host_draw_text"
+    fn draw_crosshair(style: i32, size: f32, gap: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32, dot: i32, outline: i32) = "ad_host_draw_crosshair"
+    fn end_frame(vsync: i32) -> i32 = "ad_host_end_frame"
+}
+
+pub fn host_log_str(level: i32, msg: str) needs { AdHost } {
+    let bytes = std.bytes.of_str(msg)
+    AdHost.log_msg(level, bytes.view_of())
+}
+
+pub fn host_draw_str(x: f32, y: f32, scale: f32, r: f32, g: f32, b: f32, a: f32, msg: str) needs { AdHost } {
+    let bytes = std.bytes.of_str(msg)
+    AdHost.draw_text(x, y, scale, r, g, b, a, bytes.view_of())
+}

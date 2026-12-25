@@ -1,0 +1,426 @@
+namespace adrenalina
+
+@derive(Copy)
+pub struct Rgb {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+}
+
+@derive(Copy)
+pub struct AppConfig {
+    pub game_idx: i32
+    pub dpi: f64
+    pub sens: f64
+    pub r6_mult: f64
+    pub game_fov: f64
+    pub target_color_idx: i32
+    pub target_radius: f64
+    pub bg_theme_idx: i32
+    pub grid_mode: i32
+    pub crosshair_style: i32
+    pub crosshair_color_idx: i32
+    pub crosshair_size: f64
+    pub crosshair_gap: f64
+    pub crosshair_thickness: f64
+    pub crosshair_outline: i32
+    pub vsync: i32
+    pub show_fps: i32
+    pub round_duration_s: i32
+    pub best_score: i32
+}
+
+fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+fn safe_clamp_f64(x: f64, lo: f64, hi: f64, fallback: f64) -> f64 {
+    if !std.f64.is_finite(x) {
+        return fallback
+    }
+    std.f64.clamp(x, lo, hi)
+}
+
+fn snap_round_duration(s: i32) -> i32 {
+    if s < 45 {
+        30
+    } else if s < 75 {
+        60
+    } else if s < 105 {
+        90
+    } else {
+        120
+    }
+}
+
+pub fn default_config() -> AppConfig {
+    AppConfig {
+        game_idx: 0,
+        dpi: 800.0,
+        sens: 0.4,
+        r6_mult: 0.02,
+        game_fov: 103.0,
+        target_color_idx: 0,
+        target_radius: 0.55,
+        bg_theme_idx: 0,
+        grid_mode: 1,
+        crosshair_style: 2,
+        crosshair_color_idx: 2,
+        crosshair_size: 7.0,
+        crosshair_gap: 3.0,
+        crosshair_thickness: 2.0,
+        crosshair_outline: 1,
+        vsync: 0,
+        show_fps: 1,
+        round_duration_s: 60,
+        best_score: 0,
+    }
+}
+
+pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
+    let g = game_from_index(clamp_i32(cfg.game_idx, 0, GAME_COUNT.to_i32() - 1))
+    let (lo, hi) = game_fov_range(g)
+    let def_fov = game_default_fov(g)
+    let clamped_fov = safe_clamp_f64(cfg.game_fov, lo, hi, def_fov)
+    AppConfig {
+        game_idx: cfg.game_idx,
+        dpi: cfg.dpi,
+        sens: cfg.sens,
+        r6_mult: cfg.r6_mult,
+        game_fov: clamped_fov,
+        target_color_idx: cfg.target_color_idx,
+        target_radius: cfg.target_radius,
+        bg_theme_idx: cfg.bg_theme_idx,
+        grid_mode: cfg.grid_mode,
+        crosshair_style: cfg.crosshair_style,
+        crosshair_color_idx: cfg.crosshair_color_idx,
+        crosshair_size: cfg.crosshair_size,
+        crosshair_gap: cfg.crosshair_gap,
+        crosshair_thickness: cfg.crosshair_thickness,
+        crosshair_outline: cfg.crosshair_outline,
+        vsync: cfg.vsync,
+        show_fps: cfg.show_fps,
+        round_duration_s: cfg.round_duration_s,
+        best_score: cfg.best_score,
+    }
+}
+
+pub fn config_clamp(cfg: AppConfig) -> AppConfig {
+    let game_idx = clamp_i32(cfg.game_idx, 0, GAME_COUNT.to_i32() - 1)
+    let raw = AppConfig {
+        game_idx: game_idx,
+        dpi: safe_clamp_f64(cfg.dpi, 100.0, 25600.0, 800.0),
+        sens: safe_clamp_f64(cfg.sens, 0.01, 50.0, 0.4),
+        r6_mult: safe_clamp_f64(cfg.r6_mult, 0.0001, 1.0, 0.02),
+        game_fov: cfg.game_fov,
+        target_color_idx: clamp_i32(cfg.target_color_idx, 0, 5),
+        target_radius: safe_clamp_f64(cfg.target_radius, 0.25, 1.20, 0.55),
+        bg_theme_idx: clamp_i32(cfg.bg_theme_idx, 0, 5),
+        grid_mode: clamp_i32(cfg.grid_mode, 0, 2),
+        crosshair_style: clamp_i32(cfg.crosshair_style, 0, 3),
+        crosshair_color_idx: clamp_i32(cfg.crosshair_color_idx, 0, 5),
+        crosshair_size: safe_clamp_f64(cfg.crosshair_size, 2.0, 24.0, 7.0),
+        crosshair_gap: safe_clamp_f64(cfg.crosshair_gap, 0.0, 16.0, 3.0),
+        crosshair_thickness: safe_clamp_f64(cfg.crosshair_thickness, 1.0, 5.0, 2.0),
+        crosshair_outline: clamp_i32(cfg.crosshair_outline, 0, 1),
+        vsync: clamp_i32(cfg.vsync, 0, 1),
+        show_fps: clamp_i32(cfg.show_fps, 0, 1),
+        round_duration_s: snap_round_duration(cfg.round_duration_s),
+        best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
+    }
+    config_sync_fov(raw)
+}
+
+pub fn config_cm_per_360(cfg: AppConfig) -> f64 {
+    let safe = config_clamp(cfg)
+    let g = game_from_index(safe.game_idx)
+    match g {
+        Game.RainbowSixSiege => cm_per_360_r6(safe.dpi, safe.sens, safe.r6_mult)
+        _ => cm_per_360_from_game(g, safe.dpi, safe.sens)
+    }
+}
+
+pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> AppConfig {
+    let safe = config_clamp(cfg)
+    let clamped_idx = clamp_i32(new_game_idx, 0, GAME_COUNT.to_i32() - 1)
+    let new_game = game_from_index(clamped_idx)
+    let norm_idx = game_to_index(new_game)
+    let new_sens = if keep_cm360 {
+        let cm = config_cm_per_360(safe)
+        match new_game {
+            Game.RainbowSixSiege => {
+                let eff_scale = safe.r6_mult / R6_DEFAULT_MULTIPLIER_UNIT
+                CM_PER_360_NUMERATOR / (safe.dpi * cm * eff_scale * game_yaw(Game.RainbowSixSiege))
+            }
+            _ => game_sens_from_cm_per_360(new_game, safe.dpi, cm)
+        }
+    } else {
+        safe.sens
+    }
+    config_clamp(AppConfig {
+        game_idx: norm_idx,
+        dpi: safe.dpi,
+        sens: new_sens,
+        r6_mult: safe.r6_mult,
+        game_fov: game_default_fov(new_game),
+        target_color_idx: safe.target_color_idx,
+        target_radius: safe.target_radius,
+        bg_theme_idx: safe.bg_theme_idx,
+        grid_mode: safe.grid_mode,
+        crosshair_style: safe.crosshair_style,
+        crosshair_color_idx: safe.crosshair_color_idx,
+        crosshair_size: safe.crosshair_size,
+        crosshair_gap: safe.crosshair_gap,
+        crosshair_thickness: safe.crosshair_thickness,
+        crosshair_outline: safe.crosshair_outline,
+        vsync: safe.vsync,
+        show_fps: safe.show_fps,
+        round_duration_s: safe.round_duration_s,
+        best_score: safe.best_score,
+    })
+}
+
+pub fn config_vfov_deg(cfg: AppConfig, aspect: f64) -> f64 {
+    let safe = config_clamp(cfg)
+    game_fov_to_vfov_deg(game_from_index(safe.game_idx), safe.game_fov, aspect)
+}
+
+pub fn config_sensitivity_profile(cfg: AppConfig) -> SensitivityProfile {
+    let safe = config_clamp(cfg)
+    let cm = config_cm_per_360(safe)
+    SensitivityProfile { dpi_calibrated: safe.dpi, cm_per_360: cm, y_x_ratio: 1.0 }
+}
+
+pub fn target_color_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 5) {
+        0 => "Cyan"
+        1 => "Coral Red"
+        2 => "Magenta"
+        3 => "Lime"
+        4 => "Amber"
+        _ => "White"
+    }
+}
+
+pub fn target_color_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 0.14, g: 0.88, b: 0.96 }
+        1 => Rgb { r: 0.96, g: 0.34, b: 0.30 }
+        2 => Rgb { r: 0.95, g: 0.25, b: 0.85 }
+        3 => Rgb { r: 0.48, g: 0.96, b: 0.22 }
+        4 => Rgb { r: 0.99, g: 0.72, b: 0.14 }
+        _ => Rgb { r: 0.95, g: 0.96, b: 0.98 }
+    }
+}
+
+pub fn bg_theme_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 5) {
+        0 => "Obsidian"
+        1 => "Slate"
+        2 => "Deep Blue"
+        3 => "Forest"
+        4 => "Warm Dark"
+        _ => "Light Gray"
+    }
+}
+
+pub fn bg_sky_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 0.04, g: 0.045, b: 0.055 }
+        1 => Rgb { r: 0.11, g: 0.13, b: 0.16 }
+        2 => Rgb { r: 0.04, g: 0.08, b: 0.16 }
+        3 => Rgb { r: 0.05, g: 0.10, b: 0.07 }
+        4 => Rgb { r: 0.10, g: 0.07, b: 0.06 }
+        _ => Rgb { r: 0.74, g: 0.77, b: 0.80 }
+    }
+}
+
+pub fn bg_wall_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 0.09, g: 0.10, b: 0.12 }
+        1 => Rgb { r: 0.19, g: 0.21, b: 0.25 }
+        2 => Rgb { r: 0.09, g: 0.15, b: 0.26 }
+        3 => Rgb { r: 0.10, g: 0.17, b: 0.13 }
+        4 => Rgb { r: 0.18, g: 0.13, b: 0.11 }
+        _ => Rgb { r: 0.62, g: 0.65, b: 0.69 }
+    }
+}
+
+pub fn bg_grid_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 0.18, g: 0.20, b: 0.24 }
+        1 => Rgb { r: 0.30, g: 0.33, b: 0.39 }
+        2 => Rgb { r: 0.18, g: 0.29, b: 0.45 }
+        3 => Rgb { r: 0.19, g: 0.31, b: 0.24 }
+        4 => Rgb { r: 0.30, g: 0.23, b: 0.19 }
+        _ => Rgb { r: 0.46, g: 0.49, b: 0.53 }
+    }
+}
+
+pub fn crosshair_color_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 5) {
+        0 => "White"
+        1 => "Cyan"
+        2 => "Green"
+        3 => "Yellow"
+        4 => "Magenta"
+        _ => "Red"
+    }
+}
+
+pub fn crosshair_color_rgb(idx: i32) -> Rgb {
+    match clamp_i32(idx, 0, 5) {
+        0 => Rgb { r: 1.0, g: 1.0, b: 1.0 }
+        1 => Rgb { r: 0.0, g: 1.0, b: 1.0 }
+        2 => Rgb { r: 0.12, g: 1.0, b: 0.25 }
+        3 => Rgb { r: 1.0, g: 0.96, b: 0.10 }
+        4 => Rgb { r: 1.0, g: 0.15, b: 0.95 }
+        _ => Rgb { r: 1.0, g: 0.15, b: 0.15 }
+    }
+}
+
+pub fn crosshair_style_name(idx: i32) -> str {
+    match clamp_i32(idx, 0, 3) {
+        0 => "Cross"
+        1 => "Dot"
+        2 => "Cross+Dot"
+        _ => "T-Shape"
+    }
+}
+
+pub fn config_to_text(cfg: AppConfig) -> str {
+    let c = config_clamp(cfg)
+    let out = "# adrenalina config v1\n"
+    out.push("game_idx=${c.game_idx}\n")
+    out.push("dpi=${c.dpi}\n")
+    out.push("sens=${c.sens}\n")
+    out.push("r6_mult=${c.r6_mult}\n")
+    out.push("game_fov=${c.game_fov}\n")
+    out.push("target_color_idx=${c.target_color_idx}\n")
+    out.push("target_radius=${c.target_radius}\n")
+    out.push("bg_theme_idx=${c.bg_theme_idx}\n")
+    out.push("grid_mode=${c.grid_mode}\n")
+    out.push("crosshair_style=${c.crosshair_style}\n")
+    out.push("crosshair_color_idx=${c.crosshair_color_idx}\n")
+    out.push("crosshair_size=${c.crosshair_size}\n")
+    out.push("crosshair_gap=${c.crosshair_gap}\n")
+    out.push("crosshair_thickness=${c.crosshair_thickness}\n")
+    out.push("crosshair_outline=${c.crosshair_outline}\n")
+    out.push("vsync=${c.vsync}\n")
+    out.push("show_fps=${c.show_fps}\n")
+    out.push("round_duration_s=${c.round_duration_s}\n")
+    out.push("best_score=${c.best_score}\n")
+    out
+}
+
+fn parse_i32_or(val: str, fallback: i32) -> i32 {
+    try {
+        std.num.parse_i32(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+        std.Overflow { .. } => fallback
+    }
+}
+
+fn parse_f64_or(val: str, fallback: f64) -> f64 {
+    try {
+        std.num.parse_f64(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+    }
+}
+
+fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
+    let c = cfg
+    if key == "game_idx" {
+        c.game_idx = parse_i32_or(val, c.game_idx)
+    } else if key == "dpi" {
+        c.dpi = parse_f64_or(val, c.dpi)
+    } else if key == "sens" {
+        c.sens = parse_f64_or(val, c.sens)
+    } else if key == "r6_mult" {
+        c.r6_mult = parse_f64_or(val, c.r6_mult)
+    } else if key == "game_fov" {
+        c.game_fov = parse_f64_or(val, c.game_fov)
+    } else if key == "target_color_idx" {
+        c.target_color_idx = parse_i32_or(val, c.target_color_idx)
+    } else if key == "target_radius" {
+        c.target_radius = parse_f64_or(val, c.target_radius)
+    } else if key == "bg_theme_idx" {
+        c.bg_theme_idx = parse_i32_or(val, c.bg_theme_idx)
+    } else if key == "grid_mode" {
+        c.grid_mode = parse_i32_or(val, c.grid_mode)
+    } else if key == "crosshair_style" {
+        c.crosshair_style = parse_i32_or(val, c.crosshair_style)
+    } else if key == "crosshair_color_idx" {
+        c.crosshair_color_idx = parse_i32_or(val, c.crosshair_color_idx)
+    } else if key == "crosshair_size" {
+        c.crosshair_size = parse_f64_or(val, c.crosshair_size)
+    } else if key == "crosshair_gap" {
+        c.crosshair_gap = parse_f64_or(val, c.crosshair_gap)
+    } else if key == "crosshair_thickness" {
+        c.crosshair_thickness = parse_f64_or(val, c.crosshair_thickness)
+    } else if key == "crosshair_outline" {
+        c.crosshair_outline = parse_i32_or(val, c.crosshair_outline)
+    } else if key == "vsync" {
+        c.vsync = parse_i32_or(val, c.vsync)
+    } else if key == "show_fps" {
+        c.show_fps = parse_i32_or(val, c.show_fps)
+    } else if key == "round_duration_s" {
+        c.round_duration_s = parse_i32_or(val, c.round_duration_s)
+    } else if key == "best_score" {
+        c.best_score = parse_i32_or(val, c.best_score)
+    }
+    c
+}
+
+pub fn config_from_text(text: str) -> AppConfig {
+    let cfg = default_config()
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let eq = try {
+            line.find("=")?
+        } catch {
+            NotFound { .. } => {
+                continue
+            }
+        }
+        let key = line[0..eq].trim()
+        let val = line[(eq + 1)..line.len()].trim()
+        cfg = apply_config_entry(cfg, key, val)
+    }
+    config_clamp(cfg)
+}
+
+pub fn config_load_file(path: str) -> AppConfig needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return default_config()
+        }
+        std.Malformed { .. } => {
+            return default_config()
+        }
+    }
+    config_from_text(text)
+}
+
+pub fn config_save_file(path: str, cfg: AppConfig) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, config_to_text(cfg))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

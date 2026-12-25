@@ -1,0 +1,164 @@
+namespace adrenalina
+
+fn cfg_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "default config values and cm360 profile" {
+    let cfg = default_config()
+    assert cfg.game_idx == 0
+    assert cfg_approx_eq(cfg.dpi, 800.0, 0.0001)
+    assert cfg_approx_eq(cfg.sens, 0.4, 0.0001)
+    assert cfg_approx_eq(cfg.game_fov, 103.0, 0.0001)
+    assert cfg.round_duration_s == 60
+    assert cfg_approx_eq(config_cm_per_360(cfg), 40.82, 0.02)
+
+    let vfov = config_vfov_deg(cfg, 16.0 / 9.0)
+    assert cfg_approx_eq(vfov, 70.53, 0.05)
+
+    let prof = config_sensitivity_profile(cfg)
+    assert cfg_approx_eq(prof.dpi_calibrated, 800.0, 0.0001)
+    assert cfg_approx_eq(prof.cm_per_360, 40.82, 0.02)
+}
+
+test "config text round trip preserves all fields" {
+    let orig = AppConfig {
+        game_idx: 5,
+        dpi: 1600.0,
+        sens: 12.5,
+        r6_mult: 0.002,
+        game_fov: 84.0,
+        target_color_idx: 3,
+        target_radius: 0.72,
+        bg_theme_idx: 4,
+        grid_mode: 2,
+        crosshair_style: 3,
+        crosshair_color_idx: 1,
+        crosshair_size: 9.5,
+        crosshair_gap: 4.0,
+        crosshair_thickness: 2.5,
+        crosshair_outline: 0,
+        vsync: 1,
+        show_fps: 0,
+        round_duration_s: 90,
+        best_score: 4200,
+    }
+    let text = config_to_text(orig)
+    let loaded = config_from_text(text)
+    assert loaded.game_idx == orig.game_idx
+    assert cfg_approx_eq(loaded.dpi, orig.dpi, 0.0001)
+    assert cfg_approx_eq(loaded.sens, orig.sens, 0.0001)
+    assert cfg_approx_eq(loaded.r6_mult, orig.r6_mult, 0.00001)
+    assert cfg_approx_eq(loaded.game_fov, orig.game_fov, 0.0001)
+    assert loaded.target_color_idx == orig.target_color_idx
+    assert cfg_approx_eq(loaded.target_radius, orig.target_radius, 0.0001)
+    assert loaded.bg_theme_idx == orig.bg_theme_idx
+    assert loaded.grid_mode == orig.grid_mode
+    assert loaded.crosshair_style == orig.crosshair_style
+    assert loaded.crosshair_color_idx == orig.crosshair_color_idx
+    assert cfg_approx_eq(loaded.crosshair_size, orig.crosshair_size, 0.0001)
+    assert cfg_approx_eq(loaded.crosshair_gap, orig.crosshair_gap, 0.0001)
+    assert cfg_approx_eq(loaded.crosshair_thickness, orig.crosshair_thickness, 0.0001)
+    assert loaded.crosshair_outline == orig.crosshair_outline
+    assert loaded.vsync == orig.vsync
+    assert loaded.show_fps == orig.show_fps
+    assert loaded.round_duration_s == orig.round_duration_s
+    assert loaded.best_score == orig.best_score
+}
+
+test "config parser tolerates comments blanks unknown keys and malformed values" {
+    let raw = "# comment line\n\nunknown_key=foo\ndpi=notanumber\nsens=2.25\ngame_idx=1\ngame_fov=95\nround_duration_s=88\nno_equals_here\nbest_score=-50\n"
+    let cfg = config_from_text(raw)
+    assert cfg.game_idx == 1
+    assert cfg_approx_eq(cfg.dpi, 800.0, 0.0001)
+    assert cfg_approx_eq(cfg.sens, 2.25, 0.0001)
+    assert cfg_approx_eq(cfg.game_fov, 95.0, 0.0001)
+    assert cfg.round_duration_s == 90
+    assert cfg.best_score == 0
+}
+
+test "config_clamp enforces safe bounds including locked game fov" {
+    let wild = AppConfig {
+        game_idx: 99,
+        dpi: 10.0,
+        sens: 500.0,
+        r6_mult: 0.0,
+        game_fov: 150.0,
+        target_color_idx: -3,
+        target_radius: 5.0,
+        bg_theme_idx: 12,
+        grid_mode: 9,
+        crosshair_style: -1,
+        crosshair_color_idx: 42,
+        crosshair_size: 100.0,
+        crosshair_gap: -4.0,
+        crosshair_thickness: 0.2,
+        crosshair_outline: 7,
+        vsync: -1,
+        show_fps: 3,
+        round_duration_s: 15,
+        best_score: -10,
+    }
+    let c = config_clamp(wild)
+    assert c.game_idx == 6
+    assert cfg_approx_eq(c.dpi, 100.0, 0.0001)
+    assert cfg_approx_eq(c.sens, 50.0, 0.0001)
+    assert cfg_approx_eq(c.r6_mult, 0.0001, 0.00001)
+    assert cfg_approx_eq(c.game_fov, 80.0, 0.0001)
+    assert c.target_color_idx == 0
+    assert cfg_approx_eq(c.target_radius, 1.20, 0.0001)
+    assert c.bg_theme_idx == 5
+    assert c.grid_mode == 2
+    assert c.crosshair_style == 0
+    assert c.crosshair_color_idx == 5
+    assert cfg_approx_eq(c.crosshair_size, 24.0, 0.0001)
+    assert cfg_approx_eq(c.crosshair_gap, 0.0, 0.0001)
+    assert cfg_approx_eq(c.crosshair_thickness, 1.0, 0.0001)
+    assert c.crosshair_outline == 1
+    assert c.vsync == 0
+    assert c.show_fps == 1
+    assert c.round_duration_s == 30
+    assert c.best_score == 0
+}
+
+test "config_set_game preserves exact cm360 across games including r6" {
+    let val = default_config()
+    let val_cm = config_cm_per_360(val)
+
+    let cs2 = config_set_game(val, game_to_index(Game.Cs2), true)
+    assert cs2.game_idx == game_to_index(Game.Cs2)
+    assert cfg_approx_eq(cs2.game_fov, 90.0, 0.0001)
+    assert cfg_approx_eq(config_cm_per_360(cs2), val_cm, 0.001)
+
+    let r6 = config_set_game(cs2, game_to_index(Game.RainbowSixSiege), true)
+    assert r6.game_idx == game_to_index(Game.RainbowSixSiege)
+    assert cfg_approx_eq(r6.game_fov, 84.0, 0.0001)
+    assert cfg_approx_eq(config_cm_per_360(r6), val_cm, 0.001)
+
+    let back = config_set_game(r6, game_to_index(Game.Valorant), true)
+    assert cfg_approx_eq(config_cm_per_360(back), val_cm, 0.001)
+    assert cfg_approx_eq(back.sens, val.sens, 0.0001)
+
+    let kept_sens = config_set_game(val, game_to_index(Game.Cs2), false)
+    assert cfg_approx_eq(kept_sens.sens, val.sens, 0.0001)
+}
+
+test "palette helpers return valid labels and unit rgb" {
+    for i in 0..6 {
+        let idx = i.to_i32()
+        assert target_color_name(idx).len() > 0
+        assert bg_theme_name(idx).len() > 0
+        assert crosshair_color_name(idx).len() > 0
+        let tc = target_color_rgb(idx)
+        let sky = bg_sky_rgb(idx)
+        let wall = bg_wall_rgb(idx)
+        let grid = bg_grid_rgb(idx)
+        let ch = crosshair_color_rgb(idx)
+        assert tc.r >= 0.0 && tc.r <= 1.0 && tc.g >= 0.0 && tc.g <= 1.0 && tc.b >= 0.0 && tc.b <= 1.0
+        assert sky.r >= 0.0 && sky.r <= 1.0 && wall.r >= 0.0 && wall.r <= 1.0 && grid.r >= 0.0 && grid.r <= 1.0
+        assert ch.r >= 0.0 && ch.r <= 1.0 && ch.g >= 0.0 && ch.g <= 1.0 && ch.b >= 0.0 && ch.b <= 1.0
+    }
+    for j in 0..4 {
+        assert crosshair_style_name(j.to_i32()).len() > 0
+    }
+}

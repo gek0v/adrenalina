@@ -5,7 +5,7 @@ Short router for this repository (`pstack` + `Blood 0.0.22`). Keep `<= 60` lines
 ## Project Scope
 - **Windows-only** FPS aim trainer built from scratch in **Blood** (`adrenalina`).
 - High-frequency raw mouse telemetry (1k-8kHz), kinematic defect diagnosis, adaptive ML curriculum, and exact `cm/360` cross-game sensitivity conversion.
-- Current phase: **Phase 1 — Pure Blood core (`sensitivity`, `kinematics`) + CLI smoke binary**.
+- Current phase: **Phase 2 — Playable Win32/D3D11 host (`GetRawInputBuffer`, `QPC`, flip-model) + `Static Clicking` + Settings Menu**.
 
 ## Key Documents
 - Overview & roadmap: `docs/research/00-overview-and-roadmap.md`

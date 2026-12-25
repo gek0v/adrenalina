@@ -1,0 +1,441 @@
+namespace adrenalina
+
+// Helper to draw a solid rounded-look button (clean crisp border + fill + centered text)
+priv fn draw_button(x: f64, y: f64, w: f64, h: f64, label: str, active: bool, primary: bool, danger: bool) needs { AdHost } {
+    let br: f32 = if primary { 0.08 } else { if danger { 0.42 } else { if active { 0.10 } else { 0.12 } } }
+    let bg: f32 = if primary { 0.62 } else { if danger { 0.12 } else { if active { 0.34 } else { 0.14 } } }
+    let bb: f32 = if primary { 0.78 } else { if danger { 0.15 } else { if active { 0.46 } else { 0.19 } } }
+    let bdr_r: f32 = if primary { 0.35 } else { if danger { 0.85 } else { if active { 0.22 } else { 0.24 } } }
+    let bdr_g: f32 = if primary { 0.88 } else { if danger { 0.28 } else { if active { 0.78 } else { 0.29 } } }
+    let bdr_b: f32 = if primary { 1.00 } else { if danger { 0.32 } else { if active { 0.96 } else { 0.38 } } }
+    AdHost.draw_rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), br, bg, bb, 0.96)
+    AdHost.draw_rect_border(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), 1.5, bdr_r, bdr_g, bdr_b, 0.95)
+    let scale: f64 = 1.25
+    let tw = label.len().to_f64() * 8.0 * scale
+    let tx = x + (w - tw) * 0.5
+    let ty = y + (h - 8.0 * scale) * 0.5
+    let tr: f32 = if primary || active { 0.96 } else { 0.84 }
+    let tg: f32 = if primary || active { 0.99 } else { 0.88 }
+    let tb: f32 = if primary || active { 1.00 } else { 0.94 }
+    host_draw_str(tx.to_f32(), ty.to_f32(), scale.to_f32(), tr, tg, tb, 1.0, label)
+}
+
+fn draw_slider(r: UiRect, frac: f64, locked: bool) needs { AdHost } {
+    let f = std.f64.clamp(frac, 0.0, 1.0)
+    let cy = r.y + r.h * 0.5 - 3.0
+    AdHost.draw_rect(r.x.to_f32(), cy.to_f32(), r.w.to_f32(), 6.0, 0.14, 0.17, 0.23, 1.0)
+    if !locked {
+        let fw = r.w * f
+        AdHost.draw_rect(r.x.to_f32(), cy.to_f32(), fw.to_f32(), 6.0, 0.18, 0.74, 0.94, 1.0)
+        let kx = r.x + fw - 5.0
+        let ky = r.y + 1.0
+        AdHost.draw_rect(kx.to_f32(), ky.to_f32(), 10.0, (r.h - 2.0).to_f32(), 0.92, 0.97, 1.0, 1.0)
+        AdHost.draw_rect_border(kx.to_f32(), ky.to_f32(), 10.0, (r.h - 2.0).to_f32(), 1.0, 0.18, 0.74, 0.94, 1.0)
+    } else {
+        let fw = r.w * f
+        AdHost.draw_rect(r.x.to_f32(), cy.to_f32(), fw.to_f32(), 6.0, 0.24, 0.29, 0.36, 0.85)
+        AdHost.draw_rect_border(r.x.to_f32(), cy.to_f32(), r.w.to_f32(), 6.0, 1.0, 0.32, 0.38, 0.46, 0.85)
+        let kx = r.x + fw - 5.0
+        let ky = r.y + 1.0
+        AdHost.draw_rect(kx.to_f32(), ky.to_f32(), 10.0, (r.h - 2.0).to_f32(), 0.44, 0.50, 0.58, 0.90)
+        AdHost.draw_rect_border(kx.to_f32(), ky.to_f32(), 10.0, (r.h - 2.0).to_f32(), 1.0, 0.28, 0.34, 0.42, 0.90)
+    }
+}
+
+fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost } {
+    host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
+}
+
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+    // Top-center gameplay stats pill
+    let pw: f64 = 468.0
+    let ph: f64 = 48.0
+    let px = (sw - pw) * 0.5
+    let py: f64 = 14.0
+    AdHost.draw_rect(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 0.05, 0.07, 0.10, 0.76)
+    AdHost.draw_rect_border(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 1.2, 0.22, 0.34, 0.46, 0.80)
+
+    let rem = static_time_remaining_s(scen)
+    let acc = static_accuracy_pct(scen)
+    let kpm = static_kpm(scen)
+    let time_str = "${format_fixed(rem, 1)}s"
+    let score_str = "${scen.score}"
+    let acc_str = "${format_fixed(acc, 1)}%"
+    let kpm_str = "${format_fixed(kpm, 0)}"
+
+    draw_label(px + 18.0, py + 7.0, "TIME", 0.56, 0.68, 0.80)
+    host_draw_str((px + 18.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, time_str)
+    draw_label(px + 132.0, py + 7.0, "SCORE", 0.56, 0.68, 0.80)
+    host_draw_str((px + 132.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.25, 0.86, 1.0, 1.0, score_str)
+    draw_label(px + 258.0, py + 7.0, "ACC", 0.56, 0.68, 0.80)
+    host_draw_str((px + 258.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, acc_str)
+    draw_label(px + 372.0, py + 7.0, "KPM", 0.56, 0.68, 0.80)
+    host_draw_str((px + 372.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.45, 0.95, 0.65, 1.0, kpm_str)
+
+    // Top-left perf overlay (toggleable via F1 or Settings)
+    if cfg.show_fps != 0 {
+        let errs = perf.d3d_errors + perf.input_errors + perf.raw_overflows
+        AdHost.draw_rect(14.0, 14.0, 224.0, 56.0, 0.05, 0.07, 0.10, 0.72)
+        let bdr_r: f32 = if errs > 0 { 0.95 } else { 0.20 }
+        let bdr_g: f32 = if errs > 0 { 0.30 } else { 0.30 }
+        let bdr_b: f32 = if errs > 0 { 0.30 } else { 0.40 }
+        AdHost.draw_rect_border(14.0, 14.0, 224.0, 56.0, 1.0, bdr_r, bdr_g, bdr_b, 0.78)
+        let fps_line = "FPS ${format_fixed(perf.fps.to_f64(), 0)}  FT ${format_fixed(perf.frametime_ms.to_f64(), 2)}ms"
+        let hz_line = "RAW ${perf.raw_events_sec}Hz  ERR $errs"
+        let p99_line = "P99 ${format_fixed(perf.frametime_p99_ms.to_f64(), 1)}  MAX ${format_fixed(perf.frametime_max_ms.to_f64(), 1)}"
+        host_draw_str(22.0, 21.0, 1.25, 0.40, 0.96, 0.70, 1.0, fps_line)
+        let er: f32 = if errs > 0 { 1.0 } else { 0.76 }
+        let eg: f32 = if errs > 0 { 0.38 } else { 0.84 }
+        let eb: f32 = if errs > 0 { 0.38 } else { 0.92 }
+        host_draw_str(22.0, 36.0, 1.25, er, eg, eb, 1.0, hz_line)
+        host_draw_str(22.0, 51.0, 1.0, 0.60, 0.68, 0.78, 1.0, p99_line)
+    }
+
+    // Top-right sensitivity badge
+    let cm = config_cm_per_360(cfg)
+    let g = game_from_index(cfg.game_idx)
+    AdHost.draw_rect((sw - 218.0).to_f32(), 14.0, 204.0, 42.0, 0.05, 0.07, 0.10, 0.72)
+    AdHost.draw_rect_border((sw - 218.0).to_f32(), 14.0, 204.0, 42.0, 1.0, 0.20, 0.30, 0.40, 0.78)
+    let line1 = "${game_short_name(g)}  ${format_fixed(cm, 2)} cm/360"
+    let line2 = "${format_fixed(cfg.dpi, 0)} DPI  S ${format_fixed(cfg.sens, 2)}"
+    host_draw_str((sw - 208.0).to_f32(), 21.0, 1.25, 0.30, 0.86, 1.0, 1.0, line1)
+    host_draw_str((sw - 208.0).to_f32(), 37.0, 1.0, 0.72, 0.80, 0.90, 1.0, line2)
+
+    if !menu_open {
+        // Bottom hint strip
+        let hint = "ESC: SETTINGS   R: RESTART   F1: HUD   F2: SAVE"
+        let hw = hint.len().to_f64() * 8.0 * 1.0 + 28.0
+        let hx = (sw - hw) * 0.5
+        AdHost.draw_rect(hx.to_f32(), (sh - 34.0).to_f32(), hw.to_f32(), 22.0, 0.04, 0.06, 0.09, 0.62)
+        host_draw_str((hx + 14.0).to_f32(), (sh - 27.0).to_f32(), 1.0, 0.70, 0.78, 0.88, 0.95, hint)
+
+        if !scen.running && !scen.finished {
+            let start_msg = "CLICK A TARGET TO START"
+            let sx = (sw - start_msg.len().to_f64() * 8.0 * 1.5) * 0.5
+            AdHost.draw_rect((sx - 16.0).to_f32(), (sh - 76.0).to_f32(), (start_msg.len().to_f64() * 12.0 + 32.0).to_f32(), 30.0, 0.05, 0.10, 0.14, 0.82)
+            host_draw_str(sx.to_f32(), (sh - 67.0).to_f32(), 1.5, 0.30, 0.90, 1.0, 1.0, start_msg)
+        }
+
+        // Crosshair (exact center)
+        let cc = crosshair_color_rgb(cfg.crosshair_color_idx)
+        let dot: i32 = if cfg.crosshair_style == 1 || cfg.crosshair_style == 2 { 1 } else { 0 }
+        AdHost.draw_crosshair(
+            cfg.crosshair_style,
+            cfg.crosshair_size.to_f32(),
+            cfg.crosshair_gap.to_f32(),
+            cfg.crosshair_thickness.to_f32(),
+            cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0,
+            dot, cfg.crosshair_outline
+        )
+
+        // End-of-round summary overlay
+        if scen.finished {
+            let rw: f64 = 420.0
+            let rh: f64 = 220.0
+            let rx = (sw - rw) * 0.5
+            let ry = (sh - rh) * 0.5
+            AdHost.draw_rect(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 0.06, 0.08, 0.11, 0.94)
+            AdHost.draw_rect_border(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 2.0, 0.22, 0.82, 0.98, 1.0)
+            host_draw_str((rx + 114.0).to_f32(), (ry + 22.0).to_f32(), 2.0, 0.30, 0.90, 1.0, 1.0, "ROUND DONE")
+            draw_label(rx + 36.0, ry + 70.0, "SCORE: ${scen.score}   BEST: ${cfg.best_score}", 0.95, 0.98, 1.0)
+            draw_label(rx + 36.0, ry + 96.0, "HITS: ${scen.hits}   MISSES: ${scen.misses}   ACC: ${format_fixed(acc, 1)}%", 0.85, 0.92, 0.98)
+            draw_label(rx + 36.0, ry + 122.0, "AVG TTK: ${format_fixed(scen.avg_ttk_ms, 0)} ms   MAX STREAK: ${scen.max_streak}", 0.85, 0.92, 0.98)
+            draw_label(rx + 36.0, ry + 148.0, "KPM: ${format_fixed(kpm, 1)}   AVG OVER: ${format_fixed(scen.avg_overshoot_deg, 2)} deg", 0.72, 0.86, 0.96)
+            draw_label(rx + 74.0, ry + 184.0, "PRESS R OR ENTER TO RESTART", 0.35, 0.92, 0.68)
+        }
+    }
+}
+
+fn draw_tab0(m: MenuState, cfg: AppConfig, p: UiRect, sw: f64, sh: f64) needs { AdHost } {
+    let g = game_from_index(cfg.game_idx)
+    draw_label(p.x + 24.0, p.y + 122.0, "GAME PRESET (ADJUSTS YAW & FOV CONVENTION)", 0.60, 0.72, 0.85)
+    for i in 0..7 {
+        let idx = i.to_i32()
+        let r = menu_game_rect(p, idx)
+        draw_button(r.x, r.y, r.w, r.h, game_short_name(game_from_index(idx)), idx == cfg.game_idx, false, false)
+    }
+
+    // DPI row
+    draw_label(p.x + 24.0, p.y + 198.0, "MOUSE DPI:  ${format_fixed(cfg.dpi, 0)}", 0.88, 0.94, 1.0)
+    draw_slider(menu_dpi_slider(p), (cfg.dpi - 100.0) / 6300.0, false)
+    for i in 0..4 {
+        let lbl = match i {
+            0 => "400"
+            1 => "800"
+            2 => "1600"
+            _ => "3200"
+        }
+        let target_dpi = match i {
+            0 => 400.0
+            1 => 800.0
+            2 => 1600.0
+            _ => 3200.0
+        }
+        draw_button(p.x + 370.0 + i.to_f64() * 62.0, p.y + 221.0, 56.0, 28.0, lbl, std.f64.abs(cfg.dpi - target_dpi) < 1.0, false, false)
+    }
+    draw_button(p.x + 626.0, p.y + 221.0, 52.0, 28.0, "-50", false, false, false)
+    draw_button(p.x + 684.0, p.y + 221.0, 52.0, 28.0, "+50", false, false, false)
+
+    // Sensitivity row
+    let deg_per_cnt = CM_PER_360_NUMERATOR / (cfg.dpi * config_cm_per_360(cfg))
+    draw_label(p.x + 24.0, p.y + 278.0, "IN-GAME SENS (${game_short_name(g)}):  ${format_fixed(cfg.sens, 3)}", 0.88, 0.94, 1.0)
+    draw_label(p.x + 480.0, p.y + 278.0, "deg/count: ${format_fixed(deg_per_cnt, 4)}", 0.45, 0.82, 0.95)
+    draw_slider(menu_sens_slider(p), (cfg.sens - 0.05) / 14.95, false)
+    draw_button(p.x + 418.0, p.y + 301.0, 74.0, 28.0, "-0.1", false, false, false)
+    draw_button(p.x + 499.0, p.y + 301.0, 74.0, 28.0, "-0.01", false, false, false)
+    draw_button(p.x + 580.0, p.y + 301.0, 74.0, 28.0, "+0.01", false, false, false)
+    draw_button(p.x + 661.0, p.y + 301.0, 74.0, 28.0, "+0.1", false, false, false)
+
+    // FOV row (game dependent!)
+    let (fmin, fmax) = game_fov_range(g)
+    let locked = fmax <= fmin
+    let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
+    let vfov = config_vfov_deg(cfg, aspect)
+    let hfov169 = vfov_to_hfov_deg(vfov, 16.0 / 9.0)
+    let fov_lr: f32 = if locked { 0.56 } else { 0.88 }
+    let fov_lg: f32 = if locked { 0.62 } else { 0.94 }
+    let fov_lb: f32 = if locked { 0.70 } else { 1.0 }
+    draw_label(p.x + 24.0, p.y + 354.0, "FOV:  ${format_fixed(cfg.game_fov, 1)} ${game_fov_unit_label(g)}", fov_lr, fov_lg, fov_lb)
+    draw_label(p.x + 418.0, p.y + 354.0, "VFOV ${format_fixed(vfov, 1)} | 16:9H ${format_fixed(hfov169, 1)}", 0.45, 0.82, 0.95)
+    let ffrac = if locked { 1.0 } else { (cfg.game_fov - fmin) / (fmax - fmin) }
+    draw_slider(menu_fov_slider(p), ffrac, locked)
+    if locked {
+        draw_button(p.x + 418.0, p.y + 377.0, 180.0, 28.0, "LOCKED BY GAME", false, false, false)
+    } else {
+        draw_button(p.x + 418.0, p.y + 377.0, 60.0, 28.0, "-1", false, false, false)
+        draw_button(p.x + 486.0, p.y + 377.0, 60.0, 28.0, "+1", false, false, false)
+        draw_label(p.x + 564.0, p.y + 385.0, "Range ${format_fixed(fmin, 0)}-${format_fixed(fmax, 0)}", 0.60, 0.70, 0.82)
+    }
+
+    // Bottom option strip
+    let keep_lbl = if m.keep_cm360 { "KEEP cm/360 ON SWITCH: ON" } else { "KEEP cm/360 ON SWITCH: OFF" }
+    draw_button(p.x + 24.0, p.y + 428.0, 330.0, 28.0, keep_lbl, m.keep_cm360, false, false)
+    if cfg.game_idx == 5 {
+        draw_label(p.x + 386.0, p.y + 436.0, "R6 MULT: ${format_fixed(cfg.r6_mult, 4)}", 0.78, 0.86, 0.96)
+        draw_button(p.x + 590.0, p.y + 428.0, 68.0, 28.0, "-0.002", false, false, false)
+        draw_button(p.x + 664.0, p.y + 428.0, 68.0, 28.0, "+0.002", false, false, false)
+    } else {
+        host_draw_str((p.x + 374.0).to_f32(), (p.y + 438.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "cm/360 = 914.4 / (DPI * sens * yaw)")
+    }
+}
+
+fn draw_tab1(cfg: AppConfig, p: UiRect) needs { AdHost } {
+    draw_label(p.x + 24.0, p.y + 122.0, "TARGET COLOR", 0.60, 0.72, 0.85)
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let rx = p.x + 24.0 + idx.to_f64() * 120.0
+        let c = target_color_rgb(idx)
+        AdHost.draw_rect(rx.to_f32(), (p.y + 144.0).to_f32(), 112.0, 32.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), 0.95)
+        let active = idx == cfg.target_color_idx
+        let bdr: f32 = if active { 2.5 } else { 1.0 }
+        let br: f32 = if active { 1.0 } else { 0.25 }
+        let bg: f32 = if active { 1.0 } else { 0.30 }
+        let bb: f32 = if active { 1.0 } else { 0.38 }
+        AdHost.draw_rect_border(rx.to_f32(), (p.y + 144.0).to_f32(), 112.0, 32.0, bdr, br, bg, bb, 1.0)
+        // Dark label strip for readability on bright colors
+        AdHost.draw_rect((rx + 8.0).to_f32(), (p.y + 151.0).to_f32(), 96.0, 18.0, 0.04, 0.05, 0.08, 0.72)
+        let nm = target_color_name(idx)
+        let tw = nm.len().to_f64() * 8.0
+        host_draw_str((rx + (112.0 - tw) * 0.5).to_f32(), (p.y + 156.0).to_f32(), 1.0, 0.96, 0.98, 1.0, 1.0, nm)
+    }
+
+    draw_label(p.x + 24.0, p.y + 186.0, "TARGET RADIUS:  ${format_fixed(cfg.target_radius, 2)} m", 0.88, 0.94, 1.0)
+    draw_slider(menu_radius_slider(p), (cfg.target_radius - 0.25) / 0.95, false)
+    draw_button(p.x + 524.0, p.y + 203.0, 98.0, 28.0, "-0.05", false, false, false)
+    draw_button(p.x + 632.0, p.y + 203.0, 98.0, 28.0, "+0.05", false, false, false)
+
+    draw_label(p.x + 24.0, p.y + 244.0, "ARENA / BACKGROUND THEME", 0.60, 0.72, 0.85)
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let rx = p.x + 24.0 + idx.to_f64() * 120.0
+        let sky = bg_sky_rgb(idx)
+        let wall = bg_wall_rgb(idx)
+        AdHost.draw_rect(rx.to_f32(), (p.y + 264.0).to_f32(), 112.0, 10.0, sky.r.to_f32(), sky.g.to_f32(), sky.b.to_f32(), 1.0)
+        AdHost.draw_rect(rx.to_f32(), (p.y + 274.0).to_f32(), 112.0, 24.0, wall.r.to_f32(), wall.g.to_f32(), wall.b.to_f32(), 1.0)
+        let active = idx == cfg.bg_theme_idx
+        let bdr: f32 = if active { 2.5 } else { 1.0 }
+        let bval: f32 = if active { 1.0 } else { 0.35 }
+        AdHost.draw_rect_border(rx.to_f32(), (p.y + 264.0).to_f32(), 112.0, 34.0, bdr, bval, bval, bval, 1.0)
+        let nm = bg_theme_name(idx)
+        let tw = nm.len().to_f64() * 8.0
+        let tr: f32 = if idx == 5 { 0.08 } else { 0.94 }
+        host_draw_str((rx + (112.0 - tw) * 0.5).to_f32(), (p.y + 282.0).to_f32(), 1.0, tr, tr, tr, 1.0, nm)
+    }
+
+    draw_label(p.x + 24.0, p.y + 326.0, "WALL GRID:", 0.60, 0.72, 0.85)
+    for i in 0..3 {
+        let idx = i.to_i32()
+        let lbl = match idx {
+            0 => "OFF"
+            1 => "SUBTLE"
+            _ => "STRONG"
+        }
+        draw_button(p.x + 150.0 + idx.to_f64() * 116.0, p.y + 318.0, 108.0, 28.0, lbl, cfg.grid_mode == idx, false, false)
+    }
+
+    draw_label(p.x + 24.0, p.y + 358.0, "CROSSHAIR STYLE & TUNING  (${crosshair_color_name(cfg.crosshair_color_idx)})", 0.60, 0.72, 0.85)
+    for i in 0..4 {
+        let idx = i.to_i32()
+        draw_button(p.x + 24.0 + idx.to_f64() * 144.0, p.y + 378.0, 136.0, 30.0, crosshair_style_name(idx), cfg.crosshair_style == idx, false, false)
+    }
+    // Miniature crosshair preview box (pixel-snapped symmetric rects + outline matching gameplay)
+    let pv_x = p.x + 626.0
+    let pv_y = p.y + 354.0
+    AdHost.draw_rect(pv_x.to_f32(), pv_y.to_f32(), 110.0, 62.0, 0.14, 0.17, 0.22, 0.98)
+    AdHost.draw_rect_border(pv_x.to_f32(), pv_y.to_f32(), 110.0, 62.0, 1.0, 0.28, 0.38, 0.50, 0.95)
+    let cc = crosshair_color_rgb(cfg.crosshair_color_idx)
+    let th = std.f64.floor(std.f64.max(cfg.crosshair_thickness, 1.0) + 0.5)
+    let ht = std.f64.floor(th * 0.5)
+    let p_cx = std.f64.floor(pv_x + 55.0) - ht
+    let p_cy = std.f64.floor(pv_y + 31.0) - ht
+    let sz = std.f64.floor(std.f64.max(cfg.crosshair_size, 0.0) + 0.5)
+    let gp = std.f64.floor(std.f64.max(cfg.crosshair_gap, 0.0) + 0.5)
+    let draw_cross = cfg.crosshair_style != 1
+    let draw_top = cfg.crosshair_style != 3
+    let draw_dot = cfg.crosshair_style == 1 || cfg.crosshair_style == 2
+    if cfg.crosshair_outline != 0 {
+        if draw_cross && sz > 0.0 {
+            AdHost.draw_rect((p_cx - gp - sz - 1.0).to_f32(), (p_cy - 1.0).to_f32(), (sz + 2.0).to_f32(), (th + 2.0).to_f32(), 0.0, 0.0, 0.0, 0.92)
+            AdHost.draw_rect((p_cx + th + gp - 1.0).to_f32(), (p_cy - 1.0).to_f32(), (sz + 2.0).to_f32(), (th + 2.0).to_f32(), 0.0, 0.0, 0.0, 0.92)
+            AdHost.draw_rect((p_cx - 1.0).to_f32(), (p_cy + th + gp - 1.0).to_f32(), (th + 2.0).to_f32(), (sz + 2.0).to_f32(), 0.0, 0.0, 0.0, 0.92)
+            if draw_top {
+                AdHost.draw_rect((p_cx - 1.0).to_f32(), (p_cy - gp - sz - 1.0).to_f32(), (th + 2.0).to_f32(), (sz + 2.0).to_f32(), 0.0, 0.0, 0.0, 0.92)
+            }
+        }
+        if draw_dot {
+            AdHost.draw_rect((p_cx - 1.0).to_f32(), (p_cy - 1.0).to_f32(), (th + 2.0).to_f32(), (th + 2.0).to_f32(), 0.0, 0.0, 0.0, 0.92)
+        }
+    }
+    if draw_cross && sz > 0.0 {
+        AdHost.draw_rect((p_cx - gp - sz).to_f32(), p_cy.to_f32(), sz.to_f32(), th.to_f32(), cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0)
+        AdHost.draw_rect((p_cx + th + gp).to_f32(), p_cy.to_f32(), sz.to_f32(), th.to_f32(), cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0)
+        AdHost.draw_rect(p_cx.to_f32(), (p_cy + th + gp).to_f32(), th.to_f32(), sz.to_f32(), cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0)
+        if draw_top {
+            AdHost.draw_rect(p_cx.to_f32(), (p_cy - gp - sz).to_f32(), th.to_f32(), sz.to_f32(), cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0)
+        }
+    }
+    if draw_dot {
+        AdHost.draw_rect(p_cx.to_f32(), p_cy.to_f32(), th.to_f32(), th.to_f32(), cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0)
+    }
+
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let rx = p.x + 24.0 + idx.to_f64() * 58.0
+        let c = crosshair_color_rgb(idx)
+        AdHost.draw_rect(rx.to_f32(), (p.y + 428.0).to_f32(), 50.0, 26.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), 1.0)
+        let active = idx == cfg.crosshair_color_idx
+        let bdr: f32 = if active { 2.5 } else { 1.0 }
+        let bval: f32 = if active { 1.0 } else { 0.30 }
+        AdHost.draw_rect_border(rx.to_f32(), (p.y + 428.0).to_f32(), 50.0, 26.0, bdr, bval, bval, bval, 1.0)
+    }
+    draw_button(p.x + 390.0, p.y + 428.0, 46.0, 26.0, "S-", false, false, false)
+    draw_button(p.x + 440.0, p.y + 428.0, 46.0, 26.0, "S+", false, false, false)
+    draw_button(p.x + 498.0, p.y + 428.0, 46.0, 26.0, "G-", false, false, false)
+    draw_button(p.x + 548.0, p.y + 428.0, 46.0, 26.0, "G+", false, false, false)
+    let ol_lbl = if cfg.crosshair_outline != 0 { "OUTLINE: ON" } else { "OUTLINE: OFF" }
+    draw_button(p.x + 606.0, p.y + 428.0, 130.0, 26.0, ol_lbl, cfg.crosshair_outline != 0, false, false)
+}
+
+fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
+    draw_label(p.x + 24.0, p.y + 132.0, "ROUND DURATION", 0.60, 0.72, 0.85)
+    for i in 0..4 {
+        let dur: i32 = match i {
+            0 => 30
+            1 => 60
+            2 => 90
+            _ => 120
+        }
+        draw_button(p.x + 24.0 + i.to_f64() * 55.0, p.y + 158.0, 51.0, 32.0, "${dur}s", cfg.round_duration_s == dur, false, false)
+    }
+    draw_label(p.x + 266.0, p.y + 132.0, "VSYNC / DXGI", 0.60, 0.72, 0.85)
+    draw_button(p.x + 266.0, p.y + 158.0, 106.0, 32.0, "OFF (FAST)", cfg.vsync == 0, false, false)
+    draw_button(p.x + 378.0, p.y + 158.0, 106.0, 32.0, "ON", cfg.vsync != 0, false, false)
+    draw_label(p.x + 508.0, p.y + 132.0, "PERF OVERLAY (F1)", 0.60, 0.72, 0.85)
+    draw_button(p.x + 508.0, p.y + 158.0, 106.0, 32.0, "OFF", cfg.show_fps == 0, false, false)
+    draw_button(p.x + 620.0, p.y + 158.0, 106.0, 32.0, "ON", cfg.show_fps != 0, false, false)
+
+    // Recessed diagnostics box
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 214.0).to_f32(), 712.0, 200.0, 0.04, 0.05, 0.08, 0.96)
+    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 214.0).to_f32(), 712.0, 200.0, 1.0, 0.18, 0.28, 0.38, 0.90)
+    draw_label(p.x + 40.0, p.y + 228.0, "RUNTIME DIAGNOSTICS & DEBUG LOG", 0.30, 0.86, 1.0)
+
+    let lx = p.x + 40.0
+    let rx = p.x + 392.0
+    draw_label(lx, p.y + 258.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 280.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 302.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 324.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 346.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
+    draw_label(lx, p.y + 368.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
+
+    let tear_s = if perf.tearing != 0 { "SUPPORTED" } else { "NO" }
+    let dbg_s = if perf.debug_layer != 0 { "ACTIVE" } else { "UNAVAILABLE" }
+    let err_total = perf.d3d_errors + perf.input_errors + perf.raw_overflows
+    let er: f32 = if err_total > 0 { 1.0 } else { 0.45 }
+    let eg: f32 = if err_total > 0 { 0.35 } else { 0.95 }
+    let eb: f32 = if err_total > 0 { 0.35 } else { 0.70 }
+    draw_label(rx, p.y + 258.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 280.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
+    draw_label(rx, p.y + 302.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
+    draw_label(rx, p.y + 324.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
+    draw_label(rx, p.y + 346.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
+    draw_label(rx, p.y + 368.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
+
+    host_draw_str((p.x + 40.0).to_f32(), (p.y + 394.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
+
+    draw_button(p.x + 24.0, p.y + 432.0, 346.0, 34.0, "RESET DEFAULTS", false, false, false)
+    draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)
+}
+
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, perf, sw, sh, m.open)
+    if !m.open {
+        return
+    }
+    // Soft full-screen dim behind settings panel
+    AdHost.draw_rect(0.0, 0.0, sw.to_f32(), sh.to_f32(), 0.02, 0.03, 0.05, 0.58)
+    let p = menu_panel_rect(sw, sh)
+    AdHost.draw_rect(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 0.07, 0.08, 0.11, 0.96)
+    AdHost.draw_rect_border(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 2.0, 0.20, 0.42, 0.58, 0.96)
+
+    // Header
+    host_draw_str((p.x + 24.0).to_f32(), (p.y + 20.0).to_f32(), 2.0, 0.25, 0.88, 1.0, 1.0, "ADRENALINA")
+    host_draw_str((p.x + 202.0).to_f32(), (p.y + 25.0).to_f32(), 1.25, 0.72, 0.80, 0.90, 1.0, "SETTINGS")
+    let cm = config_cm_per_360(cfg)
+    AdHost.draw_rect((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, 0.05, 0.14, 0.20, 0.95)
+    AdHost.draw_rect_border((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, 1.0, 0.25, 0.80, 0.98, 0.95)
+    let cm_txt = "${format_fixed(cm, 2)} cm/360"
+    let cm_tx = p.x + 530.0 + (206.0 - cm_txt.len().to_f64() * 8.0 * 1.25) * 0.5
+    host_draw_str(cm_tx.to_f32(), (p.y + 23.0).to_f32(), 1.25, 0.40, 0.94, 1.0, 1.0, cm_txt)
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 54.0).to_f32(), 712.0, 1.5, 0.18, 0.25, 0.34, 1.0)
+
+    // Tabs
+    let t0 = menu_tab_rect(p, 0)
+    let t1 = menu_tab_rect(p, 1)
+    let t2 = menu_tab_rect(p, 2)
+    draw_button(t0.x, t0.y, t0.w, t0.h, "SENS & FOV", m.tab == 0, false, false)
+    draw_button(t1.x, t1.y, t1.w, t1.h, "VISUALS", m.tab == 1, false, false)
+    draw_button(t2.x, t2.y, t2.w, t2.h, "SYSTEM / DEBUG", m.tab == 2, false, false)
+
+    if m.tab == 0 {
+        draw_tab0(m, cfg, p, sw, sh)
+    } else if m.tab == 1 {
+        draw_tab1(cfg, p)
+    } else {
+        draw_tab2(cfg, perf, p)
+    }
+
+    // Footer bar
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 478.0).to_f32(), 712.0, 1.5, 0.18, 0.25, 0.34, 1.0)
+    let sv = menu_footer_save(p)
+    let rs = menu_footer_restart(p)
+    let rm = menu_footer_resume(p)
+    draw_button(sv.x, sv.y, sv.w, sv.h, "SAVE CONFIG", false, false, false)
+    if m.save_toast_ms > 0.0 {
+        draw_label(p.x + 186.0, p.y + 505.0, "Saved to disk!", 0.38, 0.96, 0.65)
+    } else if m.dirty {
+        draw_label(p.x + 186.0, p.y + 505.0, "Unsaved changes", 0.96, 0.76, 0.30)
+    }
+    draw_button(rs.x, rs.y, rs.w, rs.h, "RESTART (R)", false, false, false)
+    draw_button(rm.x, rm.y, rm.w, rm.h, "RESUME (ESC)", false, true, false)
+}

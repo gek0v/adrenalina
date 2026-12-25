@@ -1,0 +1,472 @@
+namespace adrenalina
+
+pub const MENU_W: f64 = 760.0
+pub const MENU_H: f64 = 540.0
+
+// Action codes returned by menu hit-testing/interaction
+pub const ACT_NONE: i32 = 0
+pub const ACT_RESUME: i32 = 1
+pub const ACT_RESTART: i32 = 2
+pub const ACT_SAVE: i32 = 3
+pub const ACT_RESET_CFG: i32 = 4
+pub const ACT_QUIT: i32 = 5
+
+// Drag slider IDs
+pub const DRAG_NONE: i32 = 0
+pub const DRAG_DPI: i32 = 1
+pub const DRAG_SENS: i32 = 2
+pub const DRAG_FOV: i32 = 3
+pub const DRAG_TARGET_RADIUS: i32 = 4
+pub const DRAG_CROSS_SIZE: i32 = 5
+pub const DRAG_CROSS_GAP: i32 = 6
+
+@derive(Copy)
+pub struct UiRect {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+@derive(Copy)
+pub struct MenuState {
+    pub open: bool
+    pub tab: i32
+    pub drag_id: i32
+    pub keep_cm360: bool
+    pub dirty: bool
+    pub save_toast_ms: f64
+}
+
+@derive(Copy)
+pub struct MenuInput {
+    pub mx: f64
+    pub my: f64
+    pub down: bool
+    pub pressed: bool
+    pub screen_w: f64
+    pub screen_h: f64
+}
+
+pub fn menu_new() -> MenuState {
+    MenuState { open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false, save_toast_ms: 0.0 }
+}
+
+pub fn menu_tick(mut m: MenuState, dt_ms: f64) {
+    if m.save_toast_ms > 0.0 {
+        let next = m.save_toast_ms - dt_ms
+        m.save_toast_ms = if next > 0.0 { next } else { 0.0 }
+    }
+}
+
+pub fn menu_panel_rect(screen_w: f64, screen_h: f64) -> UiRect {
+    let x = std.f64.max(12.0, (screen_w - MENU_W) * 0.5)
+    let y = std.f64.max(12.0, (screen_h - MENU_H) * 0.5)
+    UiRect { x: x, y: y, w: MENU_W, h: MENU_H }
+}
+
+pub fn rect_hit(r: UiRect, mx: f64, my: f64) -> bool {
+    mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h
+}
+
+pub fn slider_frac(r: UiRect, mx: f64) -> f64 {
+    if r.w <= 1.0 {
+        return 0.0
+    }
+    std.f64.clamp((mx - r.x) / r.w, 0.0, 1.0)
+}
+
+pub fn format_fixed(val: f64, decimals: i32) -> str {
+    let abs_v = std.f64.abs(val)
+    let sign = if val < 0.0 { "-" } else { "" }
+    if decimals <= 0 {
+        let n = (abs_v + 0.5).to_i64()
+        return "$sign$n"
+    }
+    if decimals == 1 {
+        let s = (abs_v * 10.0 + 0.5).to_i64()
+        let w = s / 10
+        let f = s % 10
+        return "$sign$w.$f"
+    }
+    if decimals == 2 {
+        let s = (abs_v * 100.0 + 0.5).to_i64()
+        let w = s / 100
+        let f = s % 100
+        let pad = if f < 10 { "0" } else { "" }
+        return "$sign$w.$pad$f"
+    }
+    if decimals == 3 {
+        let s = (abs_v * 1000.0 + 0.5).to_i64()
+        let w = s / 1000
+        let f = s % 1000
+        let pad = if f < 10 { "00" } else { if f < 100 { "0" } else { "" } }
+        return "$sign$w.$pad$f"
+    }
+    let s = (abs_v * 10000.0 + 0.5).to_i64()
+    let w = s / 10000
+    let f = s % 10000
+    let pad = if f < 10 { "000" } else { if f < 100 { "00" } else { if f < 1000 { "0" } else { "" } } }
+    "$sign$w.$pad$f"
+}
+
+pub fn menu_tab_rect(p: UiRect, idx: i32) -> UiRect {
+    let tw = 232.0
+    let gap = 8.0
+    UiRect { x: p.x + 24.0 + idx.to_f64() * (tw + gap), y: p.y + 66.0, w: tw, h: 36.0 }
+}
+
+pub fn menu_game_rect(p: UiRect, idx: i32) -> UiRect {
+    let bw = 94.0
+    let gap = 9.0
+    UiRect { x: p.x + 24.0 + idx.to_f64() * (bw + gap), y: p.y + 144.0, w: bw, h: 30.0 }
+}
+
+pub fn menu_dpi_slider(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 226.0, w: 332.0, h: 20.0 }
+}
+
+pub fn menu_sens_slider(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 306.0, w: 380.0, h: 20.0 }
+}
+
+pub fn menu_fov_slider(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 382.0, w: 380.0, h: 20.0 }
+}
+
+pub fn menu_radius_slider(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 208.0, w: 480.0, h: 20.0 }
+}
+
+pub fn menu_cross_size_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 390.0, y: p.y + 428.0, w: 96.0, h: 26.0 }
+}
+
+pub fn menu_cross_gap_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 498.0, y: p.y + 428.0, w: 96.0, h: 26.0 }
+}
+
+pub fn menu_footer_save(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 24.0, y: p.y + 492.0, w: 148.0, h: 36.0 }
+}
+
+pub fn menu_footer_restart(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 422.0, y: p.y + 492.0, w: 142.0, h: 36.0 }
+}
+
+pub fn menu_footer_resume(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 576.0, y: p.y + 492.0, w: 160.0, h: 36.0 }
+}
+
+fn round_duration_from_idx(idx: i32) -> i32 {
+    match idx {
+        0 => 30
+        1 => 60
+        2 => 90
+        _ => 120
+    }
+}
+
+fn dpi_preset_from_idx(idx: i32) -> f64 {
+    match idx {
+        0 => 400.0
+        1 => 800.0
+        2 => 1600.0
+        _ => 3200.0
+    }
+}
+
+fn update_drag(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput, p: UiRect) {
+    if !inp.down {
+        m.drag_id = DRAG_NONE
+        return
+    }
+    if m.drag_id == DRAG_DPI {
+        let f = slider_frac(menu_dpi_slider(p), inp.mx)
+        let raw = 100.0 + f * 6300.0
+        let snapped = ((raw / 50.0 + 0.5).to_i64() * 50).to_f64()
+        cfg.dpi = snapped
+        cfg = config_clamp(cfg)
+        m.dirty = true
+    } else if m.drag_id == DRAG_SENS {
+        let f = slider_frac(menu_sens_slider(p), inp.mx)
+        let raw = 0.05 + f * 14.95
+        let snapped = ((raw * 100.0 + 0.5).to_i64()).to_f64() / 100.0
+        cfg.sens = snapped
+        cfg = config_clamp(cfg)
+        m.dirty = true
+    } else if m.drag_id == DRAG_FOV {
+        let g = game_from_index(cfg.game_idx)
+        let (fmin, fmax) = game_fov_range(g)
+        if fmax > fmin {
+            let f = slider_frac(menu_fov_slider(p), inp.mx)
+            let raw = fmin + f * (fmax - fmin)
+            cfg.game_fov = ((raw * 2.0 + 0.5).to_i64()).to_f64() * 0.5
+            cfg = config_clamp(cfg)
+            m.dirty = true
+        }
+    } else if m.drag_id == DRAG_TARGET_RADIUS {
+        let f = slider_frac(menu_radius_slider(p), inp.mx)
+        let raw = 0.25 + f * 0.95
+        cfg.target_radius = ((raw * 100.0 + 0.5).to_i64()).to_f64() / 100.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+    }
+}
+
+fn handle_tab0_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) {
+    for i in 0..7 {
+        let idx = i.to_i32()
+        if rect_hit(menu_game_rect(p, idx), mx, my) {
+            cfg = config_set_game(cfg, idx, m.keep_cm360)
+            m.dirty = true
+            return
+        }
+    }
+    if rect_hit(menu_dpi_slider(p), mx, my) {
+        m.drag_id = DRAG_DPI
+        return
+    }
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 370.0 + idx.to_f64() * 62.0, y: p.y + 221.0, w: 56.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.dpi = dpi_preset_from_idx(idx)
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..2 {
+        let r = UiRect { x: p.x + 626.0 + i.to_f64() * 58.0, y: p.y + 221.0, w: 52.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            let delta = if i == 0 { -50.0 } else { 50.0 }
+            cfg.dpi = cfg.dpi + delta
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    if rect_hit(menu_sens_slider(p), mx, my) {
+        m.drag_id = DRAG_SENS
+        return
+    }
+    for i in 0..4 {
+        let r = UiRect { x: p.x + 418.0 + i.to_f64() * 81.0, y: p.y + 301.0, w: 74.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            let delta = match i {
+                0 => -0.1
+                1 => -0.01
+                2 => 0.01
+                _ => 0.1
+            }
+            cfg.sens = cfg.sens + delta
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    if rect_hit(menu_fov_slider(p), mx, my) {
+        m.drag_id = DRAG_FOV
+        return
+    }
+    for i in 0..2 {
+        let r = UiRect { x: p.x + 418.0 + i.to_f64() * 68.0, y: p.y + 377.0, w: 60.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            let delta = if i == 0 { -1.0 } else { 1.0 }
+            cfg.game_fov = cfg.game_fov + delta
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    let keep_rect = UiRect { x: p.x + 24.0, y: p.y + 428.0, w: 330.0, h: 28.0 }
+    if rect_hit(keep_rect, mx, my) {
+        m.keep_cm360 = !m.keep_cm360
+        return
+    }
+    if cfg.game_idx == 5 {
+        for i in 0..2 {
+            let r = UiRect { x: p.x + 590.0 + i.to_f64() * 74.0, y: p.y + 428.0, w: 68.0, h: 28.0 }
+            if rect_hit(r, mx, my) {
+                let d = if i == 0 { -0.002 } else { 0.002 }
+                cfg.r6_mult = cfg.r6_mult + d
+                cfg = config_clamp(cfg)
+                m.dirty = true
+                return
+            }
+        }
+    }
+}
+
+fn handle_tab1_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) {
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 144.0, w: 112.0, h: 32.0 }
+        if rect_hit(r, mx, my) {
+            cfg.target_color_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    if rect_hit(menu_radius_slider(p), mx, my) {
+        m.drag_id = DRAG_TARGET_RADIUS
+        return
+    }
+    for i in 0..2 {
+        let r = UiRect { x: p.x + 524.0 + i.to_f64() * 108.0, y: p.y + 203.0, w: 98.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            let d = if i == 0 { -0.05 } else { 0.05 }
+            cfg.target_radius = cfg.target_radius + d
+            cfg = config_clamp(cfg)
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 120.0, y: p.y + 264.0, w: 112.0, h: 34.0 }
+        if rect_hit(r, mx, my) {
+            cfg.bg_theme_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..3 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 150.0 + idx.to_f64() * 116.0, y: p.y + 318.0, w: 108.0, h: 28.0 }
+        if rect_hit(r, mx, my) {
+            cfg.grid_mode = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 144.0, y: p.y + 378.0, w: 136.0, h: 30.0 }
+        if rect_hit(r, mx, my) {
+            cfg.crosshair_style = idx
+            m.dirty = true
+            return
+        }
+    }
+    for i in 0..6 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 58.0, y: p.y + 428.0, w: 50.0, h: 26.0 }
+        if rect_hit(r, mx, my) {
+            cfg.crosshair_color_idx = idx
+            m.dirty = true
+            return
+        }
+    }
+    let sz_m = UiRect { x: p.x + 390.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
+    let sz_p = UiRect { x: p.x + 440.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
+    if rect_hit(sz_m, mx, my) {
+        cfg.crosshair_size = cfg.crosshair_size - 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    if rect_hit(sz_p, mx, my) {
+        cfg.crosshair_size = cfg.crosshair_size + 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    let gp_m = UiRect { x: p.x + 498.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
+    let gp_p = UiRect { x: p.x + 548.0, y: p.y + 428.0, w: 46.0, h: 26.0 }
+    if rect_hit(gp_m, mx, my) {
+        cfg.crosshair_gap = cfg.crosshair_gap - 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    if rect_hit(gp_p, mx, my) {
+        cfg.crosshair_gap = cfg.crosshair_gap + 1.0
+        cfg = config_clamp(cfg)
+        m.dirty = true
+        return
+    }
+    let ol_r = UiRect { x: p.x + 606.0, y: p.y + 428.0, w: 130.0, h: 26.0 }
+    if rect_hit(ol_r, mx, my) {
+        cfg.crosshair_outline = if cfg.crosshair_outline == 0 { 1 } else { 0 }
+        m.dirty = true
+        return
+    }
+}
+
+fn handle_tab2_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: UiRect) -> i32 {
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 24.0 + idx.to_f64() * 55.0, y: p.y + 158.0, w: 51.0, h: 32.0 }
+        if rect_hit(r, mx, my) {
+            cfg.round_duration_s = round_duration_from_idx(idx)
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..2 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 266.0 + idx.to_f64() * 112.0, y: p.y + 158.0, w: 106.0, h: 32.0 }
+        if rect_hit(r, mx, my) {
+            cfg.vsync = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    for i in 0..2 {
+        let idx = i.to_i32()
+        let r = UiRect { x: p.x + 508.0 + idx.to_f64() * 112.0, y: p.y + 158.0, w: 106.0, h: 32.0 }
+        if rect_hit(r, mx, my) {
+            cfg.show_fps = idx
+            m.dirty = true
+            return ACT_NONE
+        }
+    }
+    let btn_reset = UiRect { x: p.x + 24.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
+    if rect_hit(btn_reset, mx, my) {
+        return ACT_RESET_CFG
+    }
+    let btn_quit = UiRect { x: p.x + 390.0, y: p.y + 432.0, w: 346.0, h: 34.0 }
+    if rect_hit(btn_quit, mx, my) {
+        return ACT_QUIT
+    }
+    ACT_NONE
+}
+
+pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 {
+    if !m.open {
+        m.drag_id = DRAG_NONE
+        return ACT_NONE
+    }
+    let p = menu_panel_rect(inp.screen_w, inp.screen_h)
+    let action: i32 = ACT_NONE
+    if inp.pressed {
+        for i in 0..3 {
+            let idx = i.to_i32()
+            if rect_hit(menu_tab_rect(p, idx), inp.mx, inp.my) {
+                m.tab = idx
+                m.drag_id = DRAG_NONE
+                return ACT_NONE
+            }
+        }
+        if rect_hit(menu_footer_save(p), inp.mx, inp.my) {
+            return ACT_SAVE
+        }
+        if rect_hit(menu_footer_restart(p), inp.mx, inp.my) {
+            return ACT_RESTART
+        }
+        if rect_hit(menu_footer_resume(p), inp.mx, inp.my) {
+            return ACT_RESUME
+        }
+        if m.tab == 0 {
+            handle_tab0_click(mut m, mut cfg, inp.mx, inp.my, p)
+        } else if m.tab == 1 {
+            handle_tab1_click(mut m, mut cfg, inp.mx, inp.my, p)
+        } else {
+            action = handle_tab2_click(mut m, mut cfg, inp.mx, inp.my, p)
+        }
+    }
+    update_drag(mut m, mut cfg, inp, p)
+    action
+}
