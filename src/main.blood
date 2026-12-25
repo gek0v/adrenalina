@@ -60,9 +60,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let cli_mode = false
     let start_menu = false
     let start_tab: i32 = 0
+    let validate_path: str = ""
+    let next_is_map = false
     for i in 0..args.len() {
-        let a = args[i]
-        if a == "--cli" {
+        let a = args[i].clone()
+        if next_is_map {
+            validate_path = a
+            next_is_map = false
+        } else if a == "--cli" {
             cli_mode = true
         } else if a == "--menu" {
             start_menu = true
@@ -75,7 +80,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         } else if a == "--tab-scenarios" {
             start_menu = true
             start_tab = 3
+        } else if a == "--tab-history" {
+            start_menu = true
+            start_tab = 4
+        } else if a == "--validate-map" {
+            next_is_map = true
         }
+    }
+    if validate_path.len() > 0 {
+        let (rc, msg) = validate_map_file(validate_path)
+        std.sys.Stdio.write_out(msg)?
+        return rc
     }
     if cli_mode {
         std.sys.Stdio.write_out(banner())?

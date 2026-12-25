@@ -1,0 +1,17 @@
+# adrenalina map v1
+id=smooth_wide
+name=Smooth Wide
+pillar=TRACKING
+kind=tracking
+description=Wide smooth arcs. Stay centered.
+duration_s=60
+target_count=1
+target_radius=0.62
+target_collision=0
+wall_w=24.0
+wall_h=10.5
+speed_min=3.0
+speed_max=6.0
+switch_min_s=1.8
+switch_max_s=3.4
+dps=0.0

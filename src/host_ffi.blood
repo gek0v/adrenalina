@@ -136,5 +136,7 @@ pub extern service AdMusic {
     fn shutdown() = "ad_music_shutdown"
     fn set_volume(vol: f32) = "ad_music_set_volume"
     fn get_volume() -> f32 = "ad_music_get_volume"
+    fn set_bpm(bpm: i32) = "ad_music_set_bpm"
+    fn get_bpm() -> i32 = "ad_music_get_bpm"
     fn error_count() -> i32 = "ad_music_error_count"
 }

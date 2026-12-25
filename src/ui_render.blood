@@ -46,7 +46,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     // Top-center gameplay stats pill
     let pw: f64 = 468.0
     let ph: f64 = 48.0
@@ -157,7 +157,7 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
 
         // End-of-round summary overlay with deterministic coach tip + telemetry badge
         if is_finished {
-            draw_round_summary(cfg, scen, dyn_scen, rk, saved_id, sw, sh)
+            draw_round_summary(cfg, scen, dyn_scen, rk, hist, saved_id, sw, sh)
         }
     }
 }
@@ -424,20 +424,33 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
         draw_button(p.x + 456.0 + i.to_f64() * 72.0, p.y + 230.0, 64.0, 26.0, mlbl, active_m, false, false)
     }
 
-    // Recessed diagnostics box
-    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 266.0).to_f32(), 712.0, 156.0, 0.04, 0.05, 0.08, 0.96)
-    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 266.0).to_f32(), 712.0, 156.0, 1.0, 0.18, 0.28, 0.38, 0.90)
-    let cap_note = if cfg.fps_cap == 0 { "UNLIM" } else { "${cfg.fps_cap} Hz (PRE-INPUT QPC)" }
-    draw_label(p.x + 40.0, p.y + 275.0, "DIAGNOSTICS  |  CAP: $cap_note", 0.30, 0.86, 1.0)
+    // Tempo-entrainment BPM selector for Hyperpop synth loop (120..200 BPM)
+    host_draw_str((p.x + 24.0).to_f32(), (p.y + 269.0).to_f32(), 1.0, 0.60, 0.72, 0.85, 1.0, "BPM:")
+    for i in 0..5 {
+        let bval: i32 = match i {
+            0 => 120
+            1 => 150
+            2 => 165
+            3 => 180
+            _ => 200
+        }
+        draw_button(p.x + 76.0 + i.to_f64() * 134.0, p.y + 261.0, 124.0, 24.0, "$bval BPM", cfg.music_bpm == bval, false, false)
+    }
 
-    let lx = p.x + 40.0
-    let rx = p.x + 392.0
-    draw_label(lx, p.y + 294.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 311.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 328.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 345.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 362.0, "Total Frames: ${perf.frame_count}", 0.86, 0.92, 0.98)
-    draw_label(lx, p.y + 379.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s", 0.45, 0.95, 0.70)
+    // Recessed diagnostics box
+    AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 292.0).to_f32(), 712.0, 132.0, 0.04, 0.05, 0.08, 0.96)
+    AdHost.draw_rect_border((p.x + 24.0).to_f32(), (p.y + 292.0).to_f32(), 712.0, 132.0, 1.0, 0.18, 0.28, 0.38, 0.90)
+    let cap_note = if cfg.fps_cap == 0 { "UNLIM" } else { "${cfg.fps_cap} Hz (PRE-INPUT QPC)" }
+    host_draw_str((p.x + 40.0).to_f32(), (p.y + 300.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "DIAGNOSTICS  |  CAP: $cap_note  |  MUSIC: ${cfg.music_bpm} BPM")
+
+    let lx = (p.x + 40.0).to_f32()
+    let rx = (p.x + 392.0).to_f32()
+    host_draw_str(lx, (p.y + 315.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "FPS:          ${format_fixed(perf.fps.to_f64(), 1)}")
+    host_draw_str(lx, (p.y + 329.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "Frame Avg:    ${format_fixed(perf.frametime_ms.to_f64(), 2)} ms")
+    host_draw_str(lx, (p.y + 343.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "Frame p99:    ${format_fixed(perf.frametime_p99_ms.to_f64(), 2)} ms")
+    host_draw_str(lx, (p.y + 357.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "Frame Max:    ${format_fixed(perf.frametime_max_ms.to_f64(), 2)} ms")
+    host_draw_str(lx, (p.y + 371.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "Total Frames: ${perf.frame_count}")
+    host_draw_str(lx, (p.y + 385.0).to_f32(), 1.0, 0.45, 0.95, 0.70, 1.0, "Raw Input Hz: ${perf.raw_events_sec} ev/s")
 
     let tear_s = if perf.tearing != 0 { "SUPPORTED" } else { "NO" }
     let dbg_s = if perf.debug_layer != 0 { "ACTIVE" } else { "UNAVAILABLE" }
@@ -445,21 +458,21 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     let er: f32 = if err_total > 0 { 1.0 } else { 0.45 }
     let eg: f32 = if err_total > 0 { 0.35 } else { 0.95 }
     let eb: f32 = if err_total > 0 { 0.35 } else { 0.70 }
-    draw_label(rx, p.y + 294.0, "DXGI Tearing: $tear_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 311.0, "D3D11 Debug:  $dbg_s", 0.86, 0.92, 0.98)
-    draw_label(rx, p.y + 328.0, "GPU Errors:   ${perf.d3d_errors}", er, eg, eb)
-    draw_label(rx, p.y + 345.0, "Input Errors: ${perf.input_errors}", er, eg, eb)
-    draw_label(rx, p.y + 362.0, "Raw Overflow: ${perf.raw_overflows}", er, eg, eb)
-    draw_label(rx, p.y + 379.0, "Best Score:   ${cfg.best_score}", 0.30, 0.86, 1.0)
+    host_draw_str(rx, (p.y + 315.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "DXGI Tearing: $tear_s")
+    host_draw_str(rx, (p.y + 329.0).to_f32(), 1.0, 0.86, 0.92, 0.98, 1.0, "D3D11 Debug:  $dbg_s")
+    host_draw_str(rx, (p.y + 343.0).to_f32(), 1.0, er, eg, eb, 1.0, "GPU Errors:   ${perf.d3d_errors}")
+    host_draw_str(rx, (p.y + 357.0).to_f32(), 1.0, er, eg, eb, 1.0, "Input Errors: ${perf.input_errors}")
+    host_draw_str(rx, (p.y + 371.0).to_f32(), 1.0, er, eg, eb, 1.0, "Raw Overflow: ${perf.raw_overflows}")
+    host_draw_str(rx, (p.y + 385.0).to_f32(), 1.0, 0.30, 0.86, 1.0, 1.0, "Best Score:   ${cfg.best_score}")
 
-    host_draw_str((p.x + 40.0).to_f32(), (p.y + 400.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
+    host_draw_str((p.x + 40.0).to_f32(), (p.y + 405.0).to_f32(), 1.0, 0.54, 0.64, 0.76, 1.0, "Debug log: logs/adrenalina_debug.log   Config: adrenalina_config.cfg")
 
     draw_button(p.x + 24.0, p.y + 432.0, 346.0, 34.0, "RESET DEFAULTS", false, false, false)
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, dyn_scen, rk, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, dyn_scen, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
     if !m.open {
         return
     }
@@ -480,15 +493,17 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     host_draw_str(cm_tx.to_f32(), (p.y + 23.0).to_f32(), 1.25, 0.40, 0.94, 1.0, 1.0, cm_txt)
     AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 54.0).to_f32(), 712.0, 1.5, 0.18, 0.25, 0.34, 1.0)
 
-    // Tabs (4x172 + 3x8 = 712px exact)
+    // Tabs (5x136 + 4x8 = 712px exact)
     let t0 = menu_tab_rect(p, 0)
     let t1 = menu_tab_rect(p, 1)
     let t2 = menu_tab_rect(p, 2)
     let t3 = menu_tab_rect(p, 3)
+    let t4 = menu_tab_rect(p, 4)
     draw_button(t0.x, t0.y, t0.w, t0.h, "SENS & FOV", m.tab == 0, false, false)
     draw_button(t1.x, t1.y, t1.w, t1.h, "VISUALS", m.tab == 1, false, false)
     draw_button(t2.x, t2.y, t2.w, t2.h, "SYSTEM", m.tab == 2, false, false)
     draw_button(t3.x, t3.y, t3.w, t3.h, "SCENARIOS", m.tab == 3, false, false)
+    draw_button(t4.x, t4.y, t4.w, t4.h, "HISTORY", m.tab == 4, false, false)
 
     if m.tab == 0 {
         draw_tab0(m, cfg, p, sw, sh)
@@ -496,8 +511,10 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
         draw_tab1(cfg, p)
     } else if m.tab == 2 {
         draw_tab2(cfg, perf, p)
-    } else {
+    } else if m.tab == 3 {
         draw_tab3_scenarios(cfg, p)
+    } else {
+        draw_tab4_history(hist_rows, m.history_filter, p)
     }
 
     // Footer bar

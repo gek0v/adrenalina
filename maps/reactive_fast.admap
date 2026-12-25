@@ -1,0 +1,17 @@
+# adrenalina map v1
+id=reactive_fast
+name=Reactive Fast
+pillar=REACTIVITY
+kind=tracking
+description=Fast strafes & rapid direction.
+duration_s=60
+target_count=1
+target_radius=0.58
+target_collision=0
+wall_w=20.0
+wall_h=10.0
+speed_min=6.5
+speed_max=9.5
+switch_min_s=0.22
+switch_max_s=0.62
+dps=0.0

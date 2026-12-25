@@ -1,0 +1,221 @@
+namespace adrenalina
+
+pub struct SessionRecord {
+    pub timestamp: str
+    pub scenario_idx: i32
+    pub game_idx: i32
+    pub cm360: f64
+    pub duration_s: i32
+    pub score: i32
+    pub hits: i32
+    pub misses: i32
+    pub acc_or_tot: f64
+    pub rmse_or_over: f64
+    pub avg_ttk_ms: f64
+    pub kpm: f64
+    pub samples: i32
+    pub overflows: i32
+}
+
+@derive(Copy)
+pub struct HistoryStats {
+    pub run_count: i32
+    pub best_score: i32
+    pub avg_score: f64
+    pub last_score: i32
+    pub prev_score: i32
+    pub delta_vs_prev: i32
+    pub delta_vs_avg: f64
+    pub has_prev: bool
+}
+
+priv fn hist_clone_record(r: SessionRecord) -> SessionRecord {
+    SessionRecord {
+        timestamp: r.timestamp.clone(),
+        scenario_idx: r.scenario_idx,
+        game_idx: r.game_idx,
+        cm360: r.cm360,
+        duration_s: r.duration_s,
+        score: r.score,
+        hits: r.hits,
+        misses: r.misses,
+        acc_or_tot: r.acc_or_tot,
+        rmse_or_over: r.rmse_or_over,
+        avg_ttk_ms: r.avg_ttk_ms,
+        kpm: r.kpm,
+        samples: r.samples,
+        overflows: r.overflows,
+    }
+}
+
+priv fn hist_parse_i32_opt(val: str) -> Option<i32> {
+    try {
+        .Some(std.num.parse_i32(val.trim())?)
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+priv fn hist_parse_f64_opt(val: str) -> Option<f64> {
+    try {
+        .Some(std.num.parse_f64(val.trim())?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
+    let cols = line.split(",")
+    if cols.len() < 18 {
+        return .None
+    }
+    let ts = cols[0].trim()
+    if ts.is_empty() || ts == "timestamp" {
+        return .None
+    }
+    let .Some(scenario_idx) = hist_parse_i32_opt(cols[2]) else { return .None }
+    let .Some(game_idx) = hist_parse_i32_opt(cols[3]) else { return .None }
+    let .Some(cm360) = hist_parse_f64_opt(cols[6]) else { return .None }
+    let .Some(duration_s) = hist_parse_i32_opt(cols[8]) else { return .None }
+    let .Some(score) = hist_parse_i32_opt(cols[9]) else { return .None }
+    let .Some(hits) = hist_parse_i32_opt(cols[10]) else { return .None }
+    let .Some(misses) = hist_parse_i32_opt(cols[11]) else { return .None }
+    let .Some(acc_or_tot) = hist_parse_f64_opt(cols[12]) else { return .None }
+    let .Some(rmse_or_over) = hist_parse_f64_opt(cols[13]) else { return .None }
+    let .Some(avg_ttk_ms) = hist_parse_f64_opt(cols[14]) else { return .None }
+    let .Some(kpm) = hist_parse_f64_opt(cols[15]) else { return .None }
+    let .Some(samples) = hist_parse_i32_opt(cols[16]) else { return .None }
+    let .Some(overflows) = hist_parse_i32_opt(cols[17]) else { return .None }
+    .Some(SessionRecord {
+        timestamp: ts,
+        scenario_idx: scenario_idx,
+        game_idx: game_idx,
+        cm360: cm360,
+        duration_s: duration_s,
+        score: score,
+        hits: hits,
+        misses: misses,
+        acc_or_tot: acc_or_tot,
+        rmse_or_over: rmse_or_over,
+        avg_ttk_ms: avg_ttk_ms,
+        kpm: kpm,
+        samples: samples,
+        overflows: overflows,
+    })
+}
+
+pub fn history_from_csv(csv_text: str) -> Vec<SessionRecord> {
+    let out: Vec<SessionRecord> = []
+    let lines = csv_text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("timestamp,") {
+            continue
+        }
+        if hist_parse_row(line) is .Some(rec) {
+            out.push(move rec)
+        }
+    }
+    out
+}
+
+pub fn history_load_file(path: str) -> Vec<SessionRecord> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return []
+        }
+        std.Malformed { .. } => {
+            return []
+        }
+    }
+    history_from_csv(text)
+}
+
+pub fn history_filter_scenario(rows: [SessionRecord], scenario_idx: i32) -> Vec<SessionRecord> {
+    let out: Vec<SessionRecord> = []
+    for i in 0..rows.len() {
+        if scenario_idx < 0 || rows[i].scenario_idx == scenario_idx {
+            out.push(hist_clone_record(rows[i]))
+        }
+    }
+    out
+}
+
+pub fn history_stats(rows: [SessionRecord], scenario_idx: i32) -> HistoryStats {
+    let count: i32 = 0
+    let best: i32 = 0
+    let sum: f64 = 0.0
+    let last: i32 = 0
+    let prev: i32 = 0
+    for i in 0..rows.len() {
+        if scenario_idx >= 0 && rows[i].scenario_idx != scenario_idx {
+            continue
+        }
+        let s = rows[i].score
+        if count == 0 || s > best {
+            best = s
+        }
+        prev = last
+        last = s
+        sum += s.to_f64()
+        count += 1
+    }
+    if count == 0 {
+        return HistoryStats {
+            run_count: 0,
+            best_score: 0,
+            avg_score: 0.0,
+            last_score: 0,
+            prev_score: 0,
+            delta_vs_prev: 0,
+            delta_vs_avg: 0.0,
+            has_prev: false,
+        }
+    }
+    let avg = sum / count.to_f64()
+    let has_prev = count >= 2
+    let d_prev: i32 = 0
+    let p_score: i32 = 0
+    if has_prev {
+        p_score = prev
+        d_prev = last - prev
+    }
+    HistoryStats {
+        run_count: count,
+        best_score: best,
+        avg_score: avg,
+        last_score: last,
+        prev_score: p_score,
+        delta_vs_prev: d_prev,
+        delta_vs_avg: last.to_f64() - avg,
+        has_prev: has_prev,
+    }
+}
+
+pub fn history_recent(rows: [SessionRecord], scenario_idx: i32, max_count: u64) -> Vec<SessionRecord> {
+    if max_count == 0 {
+        return []
+    }
+    let filtered = history_filter_scenario(rows, scenario_idx)
+    let total = filtered.len()
+    if total <= max_count {
+        return filtered
+    }
+    let start = total - max_count
+    let out: Vec<SessionRecord> = []
+    for i in start..total {
+        out.push(hist_clone_record(filtered[i]))
+    }
+    out
+}
+
+pub fn history_short_time(ts: str) -> str {
+    let t = ts.trim()
+    if t.len() >= 16 && t.is_char_boundary(5) && t.is_char_boundary(16) {
+        return t[5..16].trim()
+    }
+    t
+}

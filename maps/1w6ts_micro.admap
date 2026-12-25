@@ -1,0 +1,17 @@
+# adrenalina map v1
+id=1w6ts_micro
+name=1w6ts Micro
+pillar=CLICKING
+kind=static
+description=6 tiny dots. Tight micro-flicks.
+duration_s=60
+target_count=6
+target_radius=0.35
+target_collision=1
+wall_w=16.0
+wall_h=8.5
+speed_min=0.0
+speed_max=0.0
+switch_min_s=0.0
+switch_max_s=0.0
+dps=0.0

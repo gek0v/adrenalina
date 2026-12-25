@@ -1,0 +1,113 @@
+namespace adrenalina
+
+fn map_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "default_map_spec is valid" {
+    let spec = default_map_spec()
+    let (ok, reason) = map_spec_validate(spec)
+    assert ok
+    assert reason == ""
+}
+
+test "map_spec text round trip preserves all fields" {
+    let orig = MapSpec {
+        id: "patts_fast",
+        name: "PatTS Fast",
+        pillar: "SWITCH",
+        kind: "switch",
+        description: "4 fast strafing bots",
+        duration_s: 90,
+        target_count: 4,
+        target_radius: 0.42,
+        target_collision: 1,
+        wall_w: 22.5,
+        wall_h: 11.0,
+        speed_min: 3.5,
+        speed_max: 8.2,
+        switch_min_s: 0.4,
+        switch_max_s: 1.6,
+        dps: 340.0,
+    }
+    let text = map_spec_to_text(orig)
+    assert text.starts_with("# adrenalina map v1")
+    let parsed = map_spec_from_text(text)
+    let (ok, reason) = map_spec_validate(parsed)
+    assert ok
+    assert reason == ""
+    assert parsed.id == "patts_fast"
+    assert parsed.name == "PatTS Fast"
+    assert parsed.pillar == "SWITCH"
+    assert parsed.kind == "switch"
+    assert parsed.description == "4 fast strafing bots"
+    assert parsed.duration_s == 90
+    assert parsed.target_count == 4
+    assert map_approx_eq(parsed.target_radius, 0.42, 0.0001)
+    assert parsed.target_collision == 1
+    assert map_approx_eq(parsed.wall_w, 22.5, 0.0001)
+    assert map_approx_eq(parsed.wall_h, 11.0, 0.0001)
+    assert map_approx_eq(parsed.speed_min, 3.5, 0.0001)
+    assert map_approx_eq(parsed.speed_max, 8.2, 0.0001)
+    assert map_approx_eq(parsed.switch_min_s, 0.4, 0.0001)
+    assert map_approx_eq(parsed.switch_max_s, 1.6, 0.0001)
+    assert map_approx_eq(parsed.dps, 340.0, 0.0001)
+}
+
+test "map_spec_from_text ignores comments blanks unknown keys and bad numbers" {
+    let raw = "# header\n\nunknown=ignored\nno_equals\nid=1w6ts_micro\nname=1w6ts Micro\npillar=CLICKING\nkind=static\ntarget_radius=0.35\nduration_s=oops\n"
+    let spec = map_spec_from_text(raw)
+    assert spec.id == "1w6ts_micro"
+    assert spec.name == "1w6ts Micro"
+    assert spec.duration_s == 60
+    assert map_approx_eq(spec.target_radius, 0.35, 0.0001)
+    let (ok, _) = map_spec_validate(spec)
+    assert ok
+}
+
+test "map_spec_validate rejects invalid radius kind speed and ranges" {
+    let bad_radius = default_map_spec()
+    bad_radius.target_radius = 0.05
+    let (ok1, r1) = map_spec_validate(bad_radius)
+    assert !ok1
+    assert r1.len() > 0
+
+    let bad_kind = default_map_spec()
+    bad_kind.kind = "flick"
+    let (ok2, r2) = map_spec_validate(bad_kind)
+    assert !ok2
+    assert r2.len() > 0
+
+    let bad_speed = default_map_spec()
+    bad_speed.speed_min = 5.0
+    bad_speed.speed_max = 2.0
+    let (ok3, r3) = map_spec_validate(bad_speed)
+    assert !ok3
+    assert r3.len() > 0
+
+    let bad_switch = default_map_spec()
+    bad_switch.switch_min_s = 1.5
+    bad_switch.switch_max_s = 0.5
+    let (ok4, r4) = map_spec_validate(bad_switch)
+    assert !ok4
+    assert r4.len() > 0
+
+    let bad_dps = default_map_spec()
+    bad_dps.dps = -10.0
+    let (ok5, r5) = map_spec_validate(bad_dps)
+    assert !ok5
+    assert r5.len() > 0
+
+    let bad_id = default_map_spec()
+    bad_id.id = "   "
+    let (ok6, r6) = map_spec_validate(bad_id)
+    assert !ok6
+    assert r6.len() > 0
+}
+
+test "map_spec_load_file returns none for missing file" {
+    provide { std.sys.MemFs } {
+        let loaded = map_spec_load_file("maps/__definitely_missing__.admap")
+        assert loaded.is_none()
+    }
+}

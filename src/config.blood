@@ -7,7 +7,10 @@ pub struct Rgb {
     pub b: f64
 }
 
-@derive(Copy)
+fn snap_music_bpm(bpm: i32) -> i32 {
+    if bpm <= 135 { 120 } else { if bpm <= 157 { 150 } else { if bpm <= 172 { 165 } else { if bpm <= 190 { 180 } else { 200 } } } }
+}
+
 pub struct AppConfig {
     pub game_idx: i32
     pub dpi: f64
@@ -30,6 +33,7 @@ pub struct AppConfig {
     pub fps_cap: i32
     pub audio_volume: f64
     pub music_volume: f64
+    pub music_bpm: i32
     pub scenario_idx: i32
     pub round_duration_s: i32
     pub best_score: i32
@@ -106,6 +110,7 @@ pub fn default_config() -> AppConfig {
         fps_cap: 0,
         audio_volume: 0.5,
         music_volume: 0.25,
+        music_bpm: 150,
         scenario_idx: 0,
         round_duration_s: 60,
         best_score: 0,
@@ -142,6 +147,7 @@ pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
         fps_cap: cfg.fps_cap,
         audio_volume: cfg.audio_volume,
         music_volume: cfg.music_volume,
+        music_bpm: cfg.music_bpm,
         scenario_idx: cfg.scenario_idx,
         round_duration_s: cfg.round_duration_s,
         best_score: cfg.best_score,
@@ -175,6 +181,7 @@ pub fn config_clamp(cfg: AppConfig) -> AppConfig {
         fps_cap: snap_fps_cap(cfg.fps_cap),
         audio_volume: safe_clamp_f64(cfg.audio_volume, 0.0, 1.0, 0.7),
         music_volume: safe_clamp_f64(cfg.music_volume, 0.0, 1.0, 0.25),
+        music_bpm: snap_music_bpm(cfg.music_bpm),
         scenario_idx: clamp_i32(cfg.scenario_idx, 0, SCENARIO_COUNT - 1),
         round_duration_s: snap_round_duration(cfg.round_duration_s),
         best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
@@ -233,6 +240,7 @@ pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> A
         fps_cap: safe.fps_cap,
         audio_volume: safe.audio_volume,
         music_volume: safe.music_volume,
+        music_bpm: safe.music_bpm,
         scenario_idx: safe.scenario_idx,
         round_duration_s: safe.round_duration_s,
         best_score: safe.best_score,
@@ -374,6 +382,7 @@ pub fn config_to_text(cfg: AppConfig) -> str {
     out.push("fps_cap=${c.fps_cap}\n")
     out.push("audio_volume=${c.audio_volume}\n")
     out.push("music_volume=${c.music_volume}\n")
+    out.push("music_bpm=${c.music_bpm}\n")
     out.push("scenario_idx=${c.scenario_idx}\n")
     out.push("round_duration_s=${c.round_duration_s}\n")
     out.push("best_score=${c.best_score}\n")
@@ -444,6 +453,8 @@ fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
         c.audio_volume = parse_f64_or(val, c.audio_volume)
     } else if key == "music_volume" {
         c.music_volume = parse_f64_or(val, c.music_volume)
+    } else if key == "music_bpm" {
+        c.music_bpm = parse_i32_or(val, c.music_bpm)
     } else if key == "scenario_idx" {
         c.scenario_idx = parse_i32_or(val, c.scenario_idx)
     } else if key == "round_duration_s" {

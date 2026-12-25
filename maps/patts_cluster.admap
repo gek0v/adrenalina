@@ -1,0 +1,17 @@
+# adrenalina map v1
+id=patts_cluster
+name=PatTS Cluster
+pillar=SWITCHING
+kind=switch
+description=4 clustered bots. Chain switches.
+duration_s=60
+target_count=4
+target_radius=0.68
+target_collision=0
+wall_w=18.0
+wall_h=9.5
+speed_min=2.0
+speed_max=3.8
+switch_min_s=1.0
+switch_max_s=2.2
+dps=110.0

@@ -1,6 +1,7 @@
 namespace adrenalina
 
 const CONFIG_PATH: str = "adrenalina_config.cfg"
+const SESSIONS_CSV_PATH: str = "data/sessions/sessions.csv"
 const VK_TAB: u32 = 9
 const VK_RETURN: u32 = 13
 const VK_MENU: u32 = 18
@@ -75,7 +76,10 @@ priv fn flush_finished_round(
         avg_ttk_ms: ttk.to_f32(),
         kpm: kpm.to_f32(),
     }
-    let _rc = AdTelem.flush_session(sum)
+    let flush_rc = AdTelem.flush_session(sum)
+    if flush_rc != 0 {
+        host_log_str(2, "telemetry flush failed rc=$flush_rc")
+    }
     if config_set_best_for(mut cfg, cfg.scenario_idx, score) {
         save_cfg(mut menu, cfg)
     }
@@ -83,28 +87,51 @@ priv fn flush_finished_round(
     AdTelem.last_saved_id()
 }
 
+pub fn validate_map_file(path: str) -> (u8, str) needs { std.sys.Fs } {
+    let .Some(spec) = map_spec_load_file(path) else {
+        return (1, "MAP READ ERROR: $path\n")
+    }
+    let (ok, err) = map_spec_validate(spec)
+    if ok {
+        return (0, "MAP OK: ${spec.id}\n${map_spec_to_text(spec)}")
+    }
+    (1, "MAP INVALID: $err\n")
+}
+
 pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
     let rc = AdHost.init(1280, 720)
     if rc != 0 {
         return 1
     }
-    let _trc = AdTelem.init()
+    let trc = AdTelem.init()
+    if trc != 0 {
+        host_log_str(1, "telemetry init failed rc=$trc")
+    }
     let cfg = config_load_file(CONFIG_PATH)
-    let _arc = AdAudio.init()
+    let arc = AdAudio.init()
+    if arc != 0 {
+        host_log_str(1, "audio init failed rc=$arc")
+    }
     AdAudio.set_volume(cfg.audio_volume.to_f32())
     AdMusic.set_volume(cfg.music_volume.to_f32())
-    let _mrc = AdMusic.init()
+    AdMusic.set_bpm(cfg.music_bpm)
+    let mrc = AdMusic.init()
+    if mrc != 0 {
+        host_log_str(1, "music init failed rc=$mrc")
+    }
+    let history_rows = history_load_file(SESSIONS_CSV_PATH)
+    let round_hist = history_stats(history_rows, cfg.scenario_idx)
     if cfg.fullscreen != 0 {
         AdHost.set_fullscreen(1)
     }
-    host_log_str(0, "adrenalina started (map=${scenario_slug(cfg.scenario_idx)}, game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap}, sfx=${format_fixed(cfg.audio_volume, 2)}, music=${format_fixed(cfg.music_volume, 2)})")
+    host_log_str(0, "adrenalina started (map=${scenario_slug(cfg.scenario_idx)}, game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap}, sfx=${format_fixed(cfg.audio_volume, 2)}, music=${format_fixed(cfg.music_volume, 2)}, bpm=${cfg.music_bpm})")
 
     let t0_ns = AdHost.qpc_ns()
     let scen = static_new(t0_ns ^ 0x5A17C0DE, cfg.round_duration_s, cfg.target_radius)
     let dyn_scen = dyn_new(if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, t0_ns ^ 0xB16B00B5, cfg.round_duration_s, cfg.target_radius)
     let menu = menu_new()
     menu.open = start_menu_open
-    menu.tab = if start_tab >= 0 && start_tab <= 3 { start_tab } else { 0 }
+    menu.tab = if start_tab >= 0 && start_tab <= 4 { start_tab } else { 0 }
     AdHost.set_cursor_locked(if menu.open { 0 } else { 1 })
 
     let prev_ns = t0_ns
@@ -124,6 +151,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
     let prev_radius = cfg.target_radius
     let prev_vol = cfg.audio_volume
     let prev_music_vol = cfg.music_volume
+    let prev_music_bpm = cfg.music_bpm
     let flick_path: Vec<AngPos> = []
     let flick_times: Vec<u64> = []
     let flick_start_ns = t0_ns
@@ -380,6 +408,8 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
                         AdHost.set_cursor_locked(0)
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
+                        history_rows = history_load_file(SESSIONS_CSV_PATH)
+                        round_hist = history_stats(history_rows, cfg.scenario_idx)
                     }
                 } else {
                     let ev = dyn_step(mut dyn_scen, dt_ns, lmb_down && focused, now_ns)
@@ -397,6 +427,8 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
                         AdHost.set_cursor_locked(0)
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
+                        history_rows = history_load_file(SESSIONS_CSV_PATH)
+                        round_hist = history_stats(history_rows, cfg.scenario_idx)
                     }
                 }
             }
@@ -417,6 +449,10 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         if std.f64.abs(cfg.music_volume - prev_music_vol) > 0.001 {
             prev_music_vol = cfg.music_volume
             AdMusic.set_volume(cfg.music_volume.to_f32())
+        }
+        if cfg.music_bpm != prev_music_bpm {
+            prev_music_bpm = cfg.music_bpm
+            AdMusic.set_bpm(cfg.music_bpm)
         }
 
         let sky = bg_sky_rgb(cfg.bg_theme_idx)
@@ -461,7 +497,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         }
 
         AdHost.get_perf(mut perf)
-        render_overlay(menu, cfg, scen, dyn_scen, rk, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, sw, sh)
+        render_overlay(menu, cfg, scen, dyn_scen, rk, history_rows, round_hist, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, sw, sh)
         if AdHost.end_frame(cfg.vsync) < 0 {
             host_log_str(2, "fatal D3D11 present failure, shutting down")
             running = false

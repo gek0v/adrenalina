@@ -106,6 +106,28 @@ test "tab2 toggles fullscreen and fps cap presets" {
     // Click MUSIC 50% (idx 3 at p.x + 456 + 3*72, p.y + 230)
     let _a6 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 456.0 + 3.0 * 72.0 + 20.0, my: p.y + 242.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
     assert std.f64.abs(cfg.music_volume - 0.50) < 0.001
+
+    // Click 180 BPM (idx 3 at p.x + 76 + 3*134, p.y + 261)
+    let _a7 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 76.0 + 3.0 * 134.0 + 20.0, my: p.y + 272.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.music_bpm == 180
+
+    // Click 120 BPM (idx 0 at p.x + 76, p.y + 261)
+    let _a8 = menu_update(mut m, mut cfg, MenuInput { mx: p.x + 96.0, my: p.y + 272.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert cfg.music_bpm == 120
+}
+
+test "tab4 history filter pills update filter" {
+    let m = menu_new()
+    m.open = true
+    m.tab = 4
+    let cfg = default_config()
+    let p = menu_panel_rect(1280.0, 720.0)
+    let f_static = history_filter_pill_rect(p, 1)
+    let _a1 = menu_update(mut m, mut cfg, MenuInput { mx: f_static.x + 12.0, my: f_static.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.history_filter == 0
+    let f_all = history_filter_pill_rect(p, 0)
+    let _a2 = menu_update(mut m, mut cfg, MenuInput { mx: f_all.x + 12.0, my: f_all.y + 10.0, down: true, pressed: true, screen_w: 1280.0, screen_h: 720.0 })
+    assert m.history_filter == -1
 }
 
 test "tab3 scenario card switches scenario" {

@@ -93,12 +93,13 @@ pub fn draw_round_summary(
     scen: StaticScenario,
     dyn_scen: DynamicScenario,
     rk: RoundKinematics,
+    hist: HistoryStats,
     saved_id: i32,
     sw: f64,
     sh: f64
 ) needs { AdHost } {
-    let rw: f64 = 480.0
-    let rh: f64 = 248.0
+    let rw: f64 = 496.0
+    let rh: f64 = 268.0
     let rx = (sw - rw) * 0.5
     let ry = (sh - rh) * 0.5
     AdHost.draw_rect(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 0.06, 0.08, 0.11, 0.95)
@@ -110,13 +111,13 @@ pub fn draw_round_summary(
         let acc = static_accuracy_pct(scen)
         let kpm = static_kpm(scen)
         let tip = coach_tip_static(acc, scen.avg_overshoot_deg, scen.avg_ttk_ms)
+        let sparc_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_sparc, 2)}" } else { "--" }
+        let ldlj_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_ldlj, 1)}" } else { "--" }
         host_draw_str((rx + 28.0).to_f32(), (ry + 62.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "SCORE: ${scen.score}   BEST: $best")
         host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "HITS: ${scen.hits}   MISS: ${scen.misses}   ACC: ${format_fixed(acc, 1)}%")
         host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TTK: ${format_fixed(scen.avg_ttk_ms, 0)} ms   OVER: ${format_fixed(scen.avg_overshoot_deg, 2)} deg")
-        let sparc_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_sparc, 2)}" } else { "--" }
-        let ldlj_str = if rk.flick_count > 0 { "${format_fixed(rk.avg_ldlj, 1)}" } else { "--" }
         host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "KPM: ${format_fixed(kpm, 1)}  SPARC: $sparc_str  LDLJ: $ldlj_str")
-        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 190.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
     } else if cfg.scenario_idx == SCENARIO_SWITCH {
         let kpm = dyn_kpm(dyn_scen)
         let tip = coach_tip_switch(kpm, dyn_scen.avg_ttk_ms, dyn_scen.avg_overshoot_deg)
@@ -124,7 +125,7 @@ pub fn draw_round_summary(
         host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "KILLS: ${dyn_scen.kills}   KPM: ${format_fixed(kpm, 1)}")
         host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "AVG TTK: ${format_fixed(dyn_scen.avg_ttk_ms, 0)} ms")
         host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "OVER: ${format_fixed(dyn_scen.avg_overshoot_deg, 2)} deg")
-        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 190.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
     } else {
         let tot = dyn_tot_pct(dyn_scen)
         let rmse = dyn_rmse_deg(dyn_scen)
@@ -134,10 +135,21 @@ pub fn draw_round_summary(
         host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TIME ON TARGET: ${format_fixed(tot, 1)}%")
         host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TRACKING RMSE: ${format_fixed(rmse, 2)} deg")
         host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "LAG BIAS: ${format_fixed(lag, 2)} deg")
-        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 190.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
     }
 
+    let prev_txt = if hist.has_prev {
+        if hist.delta_vs_prev >= 0 { "VS PREV: +${hist.delta_vs_prev}" } else { "VS PREV: ${hist.delta_vs_prev}" }
+    } else {
+        "VS PREV: --"
+    }
+    let avg_txt = if hist.run_count > 0 { "AVG: ${format_fixed(hist.avg_score, 0)}  (N=${hist.run_count})" } else { "AVG: --" }
+    let dr: f32 = if hist.has_prev { if hist.delta_vs_prev >= 0 { 0.34 } else { 1.0 } } else { 0.64 }
+    let dg: f32 = if hist.has_prev { if hist.delta_vs_prev >= 0 { 0.96 } else { 0.44 } } else { 0.76 }
+    let db: f32 = if hist.has_prev { if hist.delta_vs_prev >= 0 { 0.64 } else { 0.38 } } else { 0.86 }
+    host_draw_str((rx + 28.0).to_f32(), (ry + 166.0).to_f32(), 1.25, dr, dg, db, 1.0, "$prev_txt   $avg_txt")
+
     let telem_line = if saved_id > 0 { "Telemetry saved: session #$saved_id (data/sessions/)" } else { "Telemetry: waiting for samples" }
-    host_draw_str((rx + 28.0).to_f32(), (ry + 196.0).to_f32(), 1.0, 0.56, 0.72, 0.82, 1.0, telem_line)
-    host_draw_str((rx + 98.0).to_f32(), (ry + 220.0).to_f32(), 1.25, 0.35, 0.92, 0.68, 1.0, "R/ENTER: RESTART   F3: NEXT MAP")
+    host_draw_str((rx + 28.0).to_f32(), (ry + 214.0).to_f32(), 1.0, 0.56, 0.72, 0.82, 1.0, telem_line)
+    host_draw_str((rx + 106.0).to_f32(), (ry + 238.0).to_f32(), 1.25, 0.35, 0.92, 0.68, 1.0, "R/ENTER: RESTART   F3: NEXT MAP")
 }

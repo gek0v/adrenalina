@@ -1,0 +1,195 @@
+namespace adrenalina
+
+pub struct MapSpec {
+    pub id: str
+    pub name: str
+    pub pillar: str
+    pub kind: str
+    pub description: str
+    pub duration_s: i32
+    pub target_count: i32
+    pub target_radius: f64
+    pub target_collision: i32
+    pub wall_w: f64
+    pub wall_h: f64
+    pub speed_min: f64
+    pub speed_max: f64
+    pub switch_min_s: f64
+    pub switch_max_s: f64
+    pub dps: f64
+}
+
+pub fn default_map_spec() -> MapSpec {
+    MapSpec {
+        id: "1w6ts",
+        name: "1w6ts",
+        pillar: "CLICKING",
+        kind: "static",
+        description: "6 static targets. Flick & confirm.",
+        duration_s: 60,
+        target_count: 6,
+        target_radius: 0.48,
+        target_collision: 0,
+        wall_w: 18.0,
+        wall_h: 9.5,
+        speed_min: 0.0,
+        speed_max: 0.0,
+        switch_min_s: 0.0,
+        switch_max_s: 0.0,
+        dps: 0.0,
+    }
+}
+
+priv fn map_parse_i32_or(val: str, fallback: i32) -> i32 {
+    try {
+        std.num.parse_i32(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+        std.Overflow { .. } => fallback
+    }
+}
+
+priv fn map_parse_f64_or(val: str, fallback: f64) -> f64 {
+    try {
+        std.num.parse_f64(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+    }
+}
+
+pub fn map_spec_validate(spec: MapSpec) -> (bool, str) {
+    if spec.id.trim().is_empty() {
+        return (false, "id must not be empty")
+    }
+    if spec.name.trim().is_empty() {
+        return (false, "name must not be empty")
+    }
+    if spec.pillar.trim().is_empty() {
+        return (false, "pillar must not be empty")
+    }
+    let k = spec.kind.trim()
+    if k != "static" && k != "tracking" && k != "switch" {
+        return (false, "kind must be static, tracking, or switch")
+    }
+    if spec.duration_s < 10 || spec.duration_s > 300 {
+        return (false, "duration_s must be in [10, 300]")
+    }
+    if spec.target_count < 1 || spec.target_count > 16 {
+        return (false, "target_count must be in [1, 16]")
+    }
+    if spec.target_radius < 0.15 || spec.target_radius > 1.50 {
+        return (false, "target_radius must be in [0.15, 1.50]")
+    }
+    if spec.target_collision != 0 && spec.target_collision != 1 {
+        return (false, "target_collision must be 0 or 1")
+    }
+    if spec.wall_w < 8.0 || spec.wall_w > 40.0 {
+        return (false, "wall_w must be in [8.0, 40.0]")
+    }
+    if spec.wall_h < 4.0 || spec.wall_h > 20.0 {
+        return (false, "wall_h must be in [4.0, 20.0]")
+    }
+    if spec.speed_min < 0.0 || spec.speed_max < spec.speed_min {
+        return (false, "speed range must satisfy speed_max >= speed_min >= 0.0")
+    }
+    if spec.switch_min_s < 0.0 || spec.switch_max_s < spec.switch_min_s {
+        return (false, "switch range must satisfy switch_max_s >= switch_min_s >= 0.0")
+    }
+    if spec.dps < 0.0 {
+        return (false, "dps must be >= 0.0")
+    }
+    (true, "")
+}
+
+pub fn map_spec_to_text(spec: MapSpec) -> str {
+    let out = "# adrenalina map v1\n"
+    out.push("id=${spec.id}\n")
+    out.push("name=${spec.name}\n")
+    out.push("pillar=${spec.pillar}\n")
+    out.push("kind=${spec.kind}\n")
+    out.push("description=${spec.description}\n")
+    out.push("duration_s=${spec.duration_s}\n")
+    out.push("target_count=${spec.target_count}\n")
+    out.push("target_radius=${spec.target_radius}\n")
+    out.push("target_collision=${spec.target_collision}\n")
+    out.push("wall_w=${spec.wall_w}\n")
+    out.push("wall_h=${spec.wall_h}\n")
+    out.push("speed_min=${spec.speed_min}\n")
+    out.push("speed_max=${spec.speed_max}\n")
+    out.push("switch_min_s=${spec.switch_min_s}\n")
+    out.push("switch_max_s=${spec.switch_max_s}\n")
+    out.push("dps=${spec.dps}\n")
+    out
+}
+
+priv fn map_apply_entry(mut s: MapSpec, key: str, val: str) {
+    if key == "id" {
+        s.id = val.clone()
+    } else if key == "name" {
+        s.name = val.clone()
+    } else if key == "pillar" {
+        s.pillar = val.clone()
+    } else if key == "kind" {
+        s.kind = val.clone()
+    } else if key == "description" {
+        s.description = val.clone()
+    } else if key == "duration_s" {
+        s.duration_s = map_parse_i32_or(val, s.duration_s)
+    } else if key == "target_count" {
+        s.target_count = map_parse_i32_or(val, s.target_count)
+    } else if key == "target_radius" {
+        s.target_radius = map_parse_f64_or(val, s.target_radius)
+    } else if key == "target_collision" {
+        s.target_collision = map_parse_i32_or(val, s.target_collision)
+    } else if key == "wall_w" {
+        s.wall_w = map_parse_f64_or(val, s.wall_w)
+    } else if key == "wall_h" {
+        s.wall_h = map_parse_f64_or(val, s.wall_h)
+    } else if key == "speed_min" {
+        s.speed_min = map_parse_f64_or(val, s.speed_min)
+    } else if key == "speed_max" {
+        s.speed_max = map_parse_f64_or(val, s.speed_max)
+    } else if key == "switch_min_s" {
+        s.switch_min_s = map_parse_f64_or(val, s.switch_min_s)
+    } else if key == "switch_max_s" {
+        s.switch_max_s = map_parse_f64_or(val, s.switch_max_s)
+    } else if key == "dps" {
+        s.dps = map_parse_f64_or(val, s.dps)
+    }
+}
+
+pub fn map_spec_from_text(text: str) -> MapSpec {
+    let spec = default_map_spec()
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let eq = try {
+            line.find("=")?
+        } catch {
+            NotFound { .. } => {
+                continue
+            }
+        }
+        let key = line[0..eq].trim()
+        let val = line[(eq + 1)..line.len()].trim()
+        map_apply_entry(mut spec, key, val)
+    }
+    spec
+}
+
+pub fn map_spec_load_file(path: str) -> Option<MapSpec> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return .None
+        }
+        std.Malformed { .. } => {
+            return .None
+        }
+    }
+    .Some(map_spec_from_text(text))
+}

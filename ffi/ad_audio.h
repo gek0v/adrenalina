@@ -27,6 +27,8 @@ int32_t ad_music_init(void);
 void ad_music_shutdown(void);
 void ad_music_set_volume(float vol);
 float ad_music_get_volume(void);
+void ad_music_set_bpm(int32_t bpm);
+int32_t ad_music_get_bpm(void);
 int32_t ad_music_error_count(void);
 
 #ifdef __cplusplus
