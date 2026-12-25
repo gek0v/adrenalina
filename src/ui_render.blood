@@ -388,25 +388,40 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
         draw_button(p.x + 206.0 + i.to_f64() * 89.0, p.y + 196.0, 83.0, 28.0, lbl, cfg.fps_cap == cap_v, false, false)
     }
 
-    // Audio feedback volume row (Win32 waveOut PCM synth, zero deps)
-    draw_label(p.x + 24.0, p.y + 237.0, "AUDIO VOLUME:", 0.60, 0.72, 0.85)
-    for i in 0..5 {
+    // Independent SFX & ambient electronic MUSIC volume controls
+    draw_label(p.x + 24.0, p.y + 237.0, "SFX:", 0.60, 0.72, 0.85)
+    for i in 0..4 {
         let vol_v: f64 = match i {
             0 => 0.0
-            1 => 0.25
-            2 => 0.50
-            3 => 0.75
+            1 => 0.40
+            2 => 0.70
             _ => 1.0
         }
         let vlbl = match i {
-            0 => "MUTE"
-            1 => "25%"
-            2 => "50%"
-            3 => "75%"
+            0 => "OFF"
+            1 => "40%"
+            2 => "70%"
             _ => "100%"
         }
-        let active_v = std.f64.abs(cfg.audio_volume - vol_v) < 0.05
-        draw_button(p.x + 206.0 + i.to_f64() * 107.0, p.y + 230.0, 101.0, 26.0, vlbl, active_v, false, false)
+        let active_v = std.f64.abs(cfg.audio_volume - vol_v) < 0.12
+        draw_button(p.x + 76.0 + i.to_f64() * 72.0, p.y + 230.0, 66.0, 26.0, vlbl, active_v, false, false)
+    }
+    draw_label(p.x + 384.0, p.y + 237.0, "MUSIC:", 0.60, 0.72, 0.85)
+    for i in 0..4 {
+        let mvol_v: f64 = match i {
+            0 => 0.0
+            1 => 0.15
+            2 => 0.30
+            _ => 0.50
+        }
+        let mlbl = match i {
+            0 => "OFF"
+            1 => "15%"
+            2 => "30%"
+            _ => "50%"
+        }
+        let active_m = std.f64.abs(cfg.music_volume - mvol_v) < 0.075
+        draw_button(p.x + 456.0 + i.to_f64() * 72.0, p.y + 230.0, 64.0, 26.0, mlbl, active_m, false, false)
     }
 
     // Recessed diagnostics box

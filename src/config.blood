@@ -29,6 +29,7 @@ pub struct AppConfig {
     pub fullscreen: i32
     pub fps_cap: i32
     pub audio_volume: f64
+    pub music_volume: f64
     pub scenario_idx: i32
     pub round_duration_s: i32
     pub best_score: i32
@@ -104,6 +105,7 @@ pub fn default_config() -> AppConfig {
         fullscreen: 0,
         fps_cap: 0,
         audio_volume: 0.5,
+        music_volume: 0.25,
         scenario_idx: 0,
         round_duration_s: 60,
         best_score: 0,
@@ -139,6 +141,7 @@ pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
         fullscreen: cfg.fullscreen,
         fps_cap: cfg.fps_cap,
         audio_volume: cfg.audio_volume,
+        music_volume: cfg.music_volume,
         scenario_idx: cfg.scenario_idx,
         round_duration_s: cfg.round_duration_s,
         best_score: cfg.best_score,
@@ -170,7 +173,8 @@ pub fn config_clamp(cfg: AppConfig) -> AppConfig {
         show_fps: clamp_i32(cfg.show_fps, 0, 1),
         fullscreen: clamp_i32(cfg.fullscreen, 0, 1),
         fps_cap: snap_fps_cap(cfg.fps_cap),
-        audio_volume: safe_clamp_f64(cfg.audio_volume, 0.0, 1.0, 0.5),
+        audio_volume: safe_clamp_f64(cfg.audio_volume, 0.0, 1.0, 0.7),
+        music_volume: safe_clamp_f64(cfg.music_volume, 0.0, 1.0, 0.25),
         scenario_idx: clamp_i32(cfg.scenario_idx, 0, SCENARIO_COUNT - 1),
         round_duration_s: snap_round_duration(cfg.round_duration_s),
         best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
@@ -228,6 +232,7 @@ pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> A
         fullscreen: safe.fullscreen,
         fps_cap: safe.fps_cap,
         audio_volume: safe.audio_volume,
+        music_volume: safe.music_volume,
         scenario_idx: safe.scenario_idx,
         round_duration_s: safe.round_duration_s,
         best_score: safe.best_score,
@@ -368,6 +373,7 @@ pub fn config_to_text(cfg: AppConfig) -> str {
     out.push("fullscreen=${c.fullscreen}\n")
     out.push("fps_cap=${c.fps_cap}\n")
     out.push("audio_volume=${c.audio_volume}\n")
+    out.push("music_volume=${c.music_volume}\n")
     out.push("scenario_idx=${c.scenario_idx}\n")
     out.push("round_duration_s=${c.round_duration_s}\n")
     out.push("best_score=${c.best_score}\n")
@@ -436,6 +442,8 @@ fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
         c.fps_cap = parse_i32_or(val, c.fps_cap)
     } else if key == "audio_volume" {
         c.audio_volume = parse_f64_or(val, c.audio_volume)
+    } else if key == "music_volume" {
+        c.music_volume = parse_f64_or(val, c.music_volume)
     } else if key == "scenario_idx" {
         c.scenario_idx = parse_i32_or(val, c.scenario_idx)
     } else if key == "round_duration_s" {

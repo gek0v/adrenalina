@@ -130,3 +130,11 @@ pub extern service AdAudio {
     fn play_round_done() = "ad_audio_play_round_done"
     fn error_count() -> i32 = "ad_audio_error_count"
 }
+
+pub extern service AdMusic {
+    fn init() -> i32 = "ad_music_init"
+    fn shutdown() = "ad_music_shutdown"
+    fn set_volume(vol: f32) = "ad_music_set_volume"
+    fn get_volume() -> f32 = "ad_music_get_volume"
+    fn error_count() -> i32 = "ad_music_error_count"
+}

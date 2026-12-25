@@ -83,19 +83,21 @@ priv fn flush_finished_round(
     AdTelem.last_saved_id()
 }
 
-pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, std.sys.Fs } {
+pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
     let rc = AdHost.init(1280, 720)
     if rc != 0 {
         return 1
     }
     let _trc = AdTelem.init()
-    let _arc = AdAudio.init()
     let cfg = config_load_file(CONFIG_PATH)
+    let _arc = AdAudio.init()
     AdAudio.set_volume(cfg.audio_volume.to_f32())
+    AdMusic.set_volume(cfg.music_volume.to_f32())
+    let _mrc = AdMusic.init()
     if cfg.fullscreen != 0 {
         AdHost.set_fullscreen(1)
     }
-    host_log_str(0, "adrenalina started (map=${scenario_slug(cfg.scenario_idx)}, game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap}, vol=${format_fixed(cfg.audio_volume, 2)})")
+    host_log_str(0, "adrenalina started (map=${scenario_slug(cfg.scenario_idx)}, game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap}, sfx=${format_fixed(cfg.audio_volume, 2)}, music=${format_fixed(cfg.music_volume, 2)})")
 
     let t0_ns = AdHost.qpc_ns()
     let scen = static_new(t0_ns ^ 0x5A17C0DE, cfg.round_duration_s, cfg.target_radius)
@@ -121,6 +123,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
     let prev_countdown_sec: i32 = 0
     let prev_radius = cfg.target_radius
     let prev_vol = cfg.audio_volume
+    let prev_music_vol = cfg.music_volume
     let flick_path: Vec<AngPos> = []
     let flick_times: Vec<u64> = []
     let flick_start_ns = t0_ns
@@ -411,6 +414,10 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
             prev_vol = cfg.audio_volume
             AdAudio.set_volume(cfg.audio_volume.to_f32())
         }
+        if std.f64.abs(cfg.music_volume - prev_music_vol) > 0.001 {
+            prev_music_vol = cfg.music_volume
+            AdMusic.set_volume(cfg.music_volume.to_f32())
+        }
 
         let sky = bg_sky_rgb(cfg.bg_theme_idx)
         let wall = bg_wall_rgb(cfg.bg_theme_idx)
@@ -464,6 +471,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
     if menu.dirty {
         save_cfg(mut menu, cfg)
     }
+    AdMusic.shutdown()
     AdAudio.shutdown()
     AdTelem.shutdown()
     AdHost.shutdown()

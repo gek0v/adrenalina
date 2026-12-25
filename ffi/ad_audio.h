@@ -22,6 +22,13 @@ void ad_audio_play_round_done(void);
 // Cumulative WinMM audio error counter
 int32_t ad_audio_error_count(void);
 
+// Procedural ambient electronic background music loop (zero deps, independent volume [0.0f, 1.0f])
+int32_t ad_music_init(void);
+void ad_music_shutdown(void);
+void ad_music_set_volume(float vol);
+float ad_music_get_volume(void);
+int32_t ad_music_error_count(void);
+
 #ifdef __cplusplus
 }
 #endif
