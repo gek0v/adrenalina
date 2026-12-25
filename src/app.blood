@@ -484,27 +484,10 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                     }
                 }
             } else if round_phase == PHASE_FINISHED && !demo.active {
-                let ux: i32 = 0
-                let uy: i32 = 0
-                let ud: u32 = 0
-                let up: u32 = 0
-                let uw: i32 = 0
-                let _ok = AdHost.mouse_ui_state(mut ux, mut uy, mut ud, mut up, mut uw)
-                if (up & 1) != 0 {
-                    if menu.overlay_mode != OVERLAY_NONE {
-                        let (oact, oarg) = handle_overlay_click(menu.overlay_mode, ux.to_f64(), uy.to_f64(), sw, sh, ex.dpi_calib.has_result)
-                        if handle_overlay_action(oact, oarg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns) == 1 {
-                            round_phase = PHASE_READY
-                            saved_round = false
-                            AdHost.set_cursor_locked(1)
-                        }
-                    } else {
-                        let hit_ov = round_summary_btn_hit(ux.to_f64(), uy.to_f64(), sw, sh)
-                        if hit_ov != OVERLAY_NONE {
-                            extras_load_assets(mut ex, cfg.scenario_idx)
-                            menu.overlay_mode = hit_ov
-                        }
-                    }
+                if handle_finished_ui(mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, sw, sh, now_ns) == 1 {
+                    round_phase = PHASE_READY
+                    saved_round = false
+                    AdHost.set_cursor_locked(1)
                 }
             }
         }

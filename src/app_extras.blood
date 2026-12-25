@@ -83,6 +83,9 @@ pub fn handle_overlay_action(
         ex.toast_ms = 2400.0
     } else if oact == OACT_OPEN_GHOST {
         extras_load_assets(mut ex, cfg.scenario_idx)
+        ex.ghost_view_pb = ex.ghost.cur_points.len() == 0 && ex.ghost.pb_points.len() > 0
+        ex.ghost.play_ms = 0.0
+        ex.ghost.playing = true
         menu.overlay_mode = OVERLAY_GHOST
     } else if oact == OACT_PLAY_COACH_DRILL {
         let nxt = if ex.coach.next_scenario_idx >= 0 && ex.coach.next_scenario_idx < SCENARIO_COUNT { ex.coach.next_scenario_idx } else { 0 }
@@ -126,6 +129,64 @@ pub fn handle_overlay_action(
         ex.ghost.playing = !ex.ghost.playing
     } else if oact == OACT_GHOST_SPEED {
         ex.ghost.speed = if ex.ghost.speed < 0.75 { 1.0 } else { if ex.ghost.speed < 1.5 { 2.0 } else { 0.5 } }
+    } else if oact == OACT_GHOST_VIEW {
+        if ex.ghost.pb_points.len() > 0 && ex.ghost.cur_points.len() > 0 {
+            ex.ghost_view_pb = !ex.ghost_view_pb
+            ex.ghost.play_ms = 0.0
+        }
+    } else if oact == OACT_GHOST_JUMP_BACK {
+        ghost_seek(mut ex.ghost, ex.ghost.play_ms - 5000.0, ex.ghost_view_pb)
+    } else if oact == OACT_GHOST_JUMP_FWD {
+        ghost_seek(mut ex.ghost, ex.ghost.play_ms + 5000.0, ex.ghost_view_pb)
+    } else if oact == OACT_GHOST_STEP_BACK {
+        ex.ghost.playing = false
+        ghost_seek(mut ex.ghost, ex.ghost.play_ms - 250.0, ex.ghost_view_pb)
+    } else if oact == OACT_GHOST_STEP_FWD {
+        ex.ghost.playing = false
+        ghost_seek(mut ex.ghost, ex.ghost.play_ms + 250.0, ex.ghost_view_pb)
+    } else if oact == OACT_GHOST_SCRUB {
+        let dur = if ex.ghost_view_pb { ghost_duration_ms(ex.ghost.pb_points) } else { ghost_duration_ms(ex.ghost.cur_points) }
+        ghost_seek(mut ex.ghost, (oarg.to_f64() / 1000.0) * dur, ex.ghost_view_pb)
+    }
+    0
+}
+
+pub fn handle_finished_ui(
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    mut ex: OverlayExtras,
+    mut scen: StaticScenario,
+    mut dyn_scen: DynamicScenario,
+    sw: f64,
+    sh: f64,
+    now_ns: u64
+) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
+    let ux: i32 = 0
+    let uy: i32 = 0
+    let ud: u32 = 0
+    let up: u32 = 0
+    let uw: i32 = 0
+    let _ok = AdHost.mouse_ui_state(mut ux, mut uy, mut ud, mut up, mut uw)
+    if (up & 1) != 0 {
+        if menu.overlay_mode != OVERLAY_NONE {
+            let (oact, oarg) = handle_overlay_click(menu.overlay_mode, ux.to_f64(), uy.to_f64(), sw, sh, ex.dpi_calib.has_result)
+            return handle_overlay_action(oact, oarg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns)
+        }
+        let hit_ov = round_summary_btn_hit(ux.to_f64(), uy.to_f64(), sw, sh)
+        if hit_ov != OVERLAY_NONE {
+            extras_load_assets(mut ex, cfg.scenario_idx)
+            if hit_ov == OVERLAY_GHOST {
+                ex.ghost_view_pb = ex.ghost.cur_points.len() == 0 && ex.ghost.pb_points.len() > 0
+                ex.ghost.play_ms = 0.0
+                ex.ghost.playing = true
+            }
+            menu.overlay_mode = hit_ov
+        }
+    } else if (ud & 1) != 0 && menu.overlay_mode == OVERLAY_GHOST {
+        let (dact, darg) = handle_overlay_click(OVERLAY_GHOST, ux.to_f64(), uy.to_f64(), sw, sh, false)
+        if dact == OACT_GHOST_SCRUB {
+            let _r = handle_overlay_action(dact, darg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns)
+        }
     }
     0
 }

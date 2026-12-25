@@ -22,6 +22,12 @@ pub const OACT_ZOOM_CYCLE: i32 = 10
 pub const OACT_TRAIN_MODE: i32 = 11
 pub const OACT_GHOST_PLAY: i32 = 12
 pub const OACT_GHOST_SPEED: i32 = 13
+pub const OACT_GHOST_VIEW: i32 = 14
+pub const OACT_GHOST_JUMP_BACK: i32 = 15
+pub const OACT_GHOST_JUMP_FWD: i32 = 16
+pub const OACT_GHOST_STEP_BACK: i32 = 17
+pub const OACT_GHOST_STEP_FWD: i32 = 18
+pub const OACT_GHOST_SCRUB: i32 = 19
 
 pub struct OverlayExtras {
     pub rp: ResultsPlus
@@ -32,6 +38,7 @@ pub struct OverlayExtras {
     pub train_sens: TrainSensState
     pub mdm_coeff: f64
     pub mdm_zoom_idx: i32
+    pub ghost_view_pb: bool
     pub toast_msg: str
     pub toast_ms: f64
     pub round_elapsed_ms: f64
@@ -55,6 +62,7 @@ pub fn extras_new(cfg: AppConfig, now_ns: u64) -> OverlayExtras {
         train_sens: train_sens_new(),
         mdm_coeff: 0.0,
         mdm_zoom_idx: 0,
+        ghost_view_pb: false,
         toast_msg: "",
         toast_ms: 0.0,
         round_elapsed_ms: 0.0,
@@ -73,7 +81,11 @@ pub fn extras_load_assets(mut ex: OverlayExtras, scenario_idx: i32) needs { std.
     let gpath = "data/sessions/ghost_pb_$scenario_idx.csv"
     let ok = ghost_load_pb(mut ex.ghost, scenario_idx, gpath)
     if !ok {
-        let _ok2 = ghost_load_pb(mut ex.ghost, scenario_idx, "data/sessions/ghost_pb.csv")
+        ex.ghost.pb_points.clear()
+        ex.ghost.loaded_scenario = -1
+        ex.ghost_view_pb = false
+    } else if ex.ghost.cur_points.len() == 0 {
+        ex.ghost_view_pb = true
     }
 }
 
@@ -96,7 +108,7 @@ pub fn extras_tick(mut ex: OverlayExtras, dt_ms: f64) {
         let nxt = ex.toast_ms - dt_ms
         ex.toast_ms = if nxt > 0.0 { nxt } else { 0.0 }
     }
-    ghost_tick(mut ex.ghost, dt_ms)
+    ghost_tick_active(mut ex.ghost, dt_ms, ex.ghost_view_pb)
 }
 
 pub fn extras_update_cam_speed(mut ex: OverlayExtras, yaw: f64, pitch: f64, t_ns: u64) {
@@ -360,62 +372,136 @@ priv fn draw_sens_tools_overlay(cfg: AppConfig, ex: OverlayExtras, acc: Rgb, sw:
     host_draw_str((p.x + 22.0).to_f32(), (p.y + 430.0).to_f32(), 1.0, 0.48, 0.92, 0.68, 1.0, "A/B: $sw_note  |  ACCEL: ${accel_curve_label(0)}  |  ANTI-PLACEBO GUARD")
 }
 
+priv fn ghost_world_to_px(yaw: f64, pitch: f64, cx: f64, cy: f64, aw: f64, ah: f64) -> (f64, f64) {
+    let px = cx + std.f64.clamp(yaw, -28.0, 28.0) * (aw / 60.0)
+    let py = cy - std.f64.clamp(pitch, -16.0, 16.0) * (ah / 34.0)
+    (px, py)
+}
+
 priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHost } {
-    ov_shell(p, "GHOST REPLAY COMPARATOR", "PB POINTS: ${ex.ghost.pb_points.len()}   CURRENT: ${ex.ghost.cur_points.len()}", acc)
+    let use_pb = ex.ghost_view_pb && ex.ghost.pb_points.len() > 0
+    let pts = if use_pb { ex.ghost.pb_points } else { ex.ghost.cur_points }
+    let src_name = if use_pb { "PB (${scenario_name(ex.ghost.loaded_scenario)})" } else { "CURRENT RUN" }
+    let dur_ms = ghost_duration_ms(pts)
+    ov_shell(p, "REPLAY: AIM vs TARGET", "SOURCE: $src_name   |   ${pts.len()} SAMPLES   |   CLICK/DRAG TIMELINE TO SCRUB", acc)
     let ax = p.x + 22.0
-    let ay = p.y + 74.0
+    let ay = p.y + 72.0
     let aw = p.w - 44.0
-    let ah: f64 = 310.0
+    let ah: f64 = 294.0
     AdHost.draw_rect(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 0.03, 0.05, 0.08, 0.98)
     AdHost.draw_rect_border(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 1.2, 0.24, 0.34, 0.46, 0.95)
-    // Center cross guides
     let cx = ax + aw * 0.5
     let cy = ay + ah * 0.5
-    AdHost.draw_rect(ax.to_f32(), cy.to_f32(), aw.to_f32(), 1.0, 0.14, 0.20, 0.28, 0.85)
-    AdHost.draw_rect(cx.to_f32(), ay.to_f32(), 1.0, ah.to_f32(), 0.14, 0.20, 0.28, 0.85)
+    AdHost.draw_rect(ax.to_f32(), cy.to_f32(), aw.to_f32(), 1.0, 0.12, 0.18, 0.26, 0.85)
+    AdHost.draw_rect(cx.to_f32(), ay.to_f32(), 1.0, ah.to_f32(), 0.12, 0.18, 0.26, 0.85)
 
-    // Plot PB camera dots (cyan/emerald)
-    let pb_n = ex.ghost.pb_points.len()
-    let pb_stride: u64 = if pb_n > 200 { pb_n / 200 } else { 1 }
-    let pi: u64 = 0
-    while pi < pb_n {
-        let gp = ex.ghost.pb_points[pi]
-        let px = cx + std.f64.clamp(gp.cam_yaw, -28.0, 28.0) * (aw / 60.0)
-        let py = cy - std.f64.clamp(gp.cam_pitch, -16.0, 16.0) * (ah / 34.0)
-        AdHost.draw_rect((px - 1.5).to_f32(), (py - 1.5).to_f32(), 3.0, 3.0, 0.22, 0.92, 0.68, 0.78)
-        pi += pb_stride
+    // Sliding 1.6s fading trail: target path (emerald) vs aim path (amber)
+    let trail_ms: f64 = 1600.0
+    let t_now = std.f64.clamp(ex.ghost.play_ms, 0.0, if dur_ms > 0.0 { dur_ms } else { 0.0 })
+    let t_min = std.f64.max(0.0, t_now - trail_ms)
+    let n = pts.len()
+    let ti: u64 = 0
+    while ti < n {
+        let gp = pts[ti]
+        if gp.t_ms >= t_min && gp.t_ms <= t_now {
+            let age_frac = if trail_ms > 1.0 { std.f64.clamp((gp.t_ms - t_min) / trail_ms, 0.0, 1.0) } else { 1.0 }
+            let alpha = (0.14 + age_frac * 0.72).to_f32()
+            let (tx, ty) = ghost_world_to_px(gp.tgt_yaw, gp.tgt_pitch, cx, cy, aw, ah)
+            let (mx, my) = ghost_world_to_px(gp.cam_yaw, gp.cam_pitch, cx, cy, aw, ah)
+            AdHost.draw_rect((tx - 2.0).to_f32(), (ty - 2.0).to_f32(), 4.0, 4.0, 0.18, 0.90, 0.62, alpha * 0.75)
+            AdHost.draw_rect((mx - 1.5).to_f32(), (my - 1.5).to_f32(), 3.0, 3.0, 1.0, 0.76, 0.22, alpha)
+        }
+        ti += 1
     }
-    // Plot current run camera dots (amber)
-    let cn = ex.ghost.cur_points.len()
-    let c_stride: u64 = if cn > 200 { cn / 200 } else { 1 }
-    let ci: u64 = 0
-    while ci < cn {
-        let gp = ex.ghost.cur_points[ci]
-        let px = cx + std.f64.clamp(gp.cam_yaw, -28.0, 28.0) * (aw / 60.0)
-        let py = cy - std.f64.clamp(gp.cam_pitch, -16.0, 16.0) * (ah / 34.0)
-        AdHost.draw_rect((px - 1.5).to_f32(), (py - 1.5).to_f32(), 3.0, 3.0, 1.0, 0.76, 0.22, 0.85)
-        ci += c_stride
-    }
-    // Animated playhead markers
-    if ghost_sample_at(ex.ghost.pb_points, ex.ghost.play_ms) is .Some(pb_cur) {
-        let px = cx + std.f64.clamp(pb_cur.cam_yaw, -28.0, 28.0) * (aw / 60.0)
-        let py = cy - std.f64.clamp(pb_cur.cam_pitch, -16.0, 16.0) * (ah / 34.0)
-        AdHost.draw_rect((px - 5.0).to_f32(), (py - 5.0).to_f32(), 10.0, 10.0, 0.22, 0.98, 0.70, 1.0)
-    }
-    if ghost_sample_at(ex.ghost.cur_points, ex.ghost.play_ms) is .Some(my_cur) {
-        let px = cx + std.f64.clamp(my_cur.cam_yaw, -28.0, 28.0) * (aw / 60.0)
-        let py = cy - std.f64.clamp(my_cur.cam_pitch, -16.0, 16.0) * (ah / 34.0)
-        AdHost.draw_rect((px - 4.0).to_f32(), (py - 4.0).to_f32(), 8.0, 8.0, 1.0, 0.88, 0.28, 1.0)
+
+    // Playhead Target + Aim + error connector + live readout
+    let status_txt = "NO SAMPLES RECORDED FOR THIS VIEW"
+    let sr: f32 = 0.70
+    let sg: f32 = 0.80
+    let sb: f32 = 0.90
+    if ghost_sample_at(pts, t_now) is .Some(cur) {
+        let (tx, ty) = ghost_world_to_px(cur.tgt_yaw, cur.tgt_pitch, cx, cy, aw, ah)
+        let (mx, my) = ghost_world_to_px(cur.cam_yaw, cur.cam_pitch, cx, cy, aw, ah)
+        let dy = cur.cam_yaw - cur.tgt_yaw
+        let dp = cur.cam_pitch - cur.tgt_pitch
+        let err_deg = std.f64.sqrt(dy * dy + dp * dp)
+        let on_tgt = (cur.flags & 4) != 0 || err_deg <= 1.8
+        let lr: f32 = if on_tgt { 0.28 } else { 1.0 }
+        let lg: f32 = if on_tgt { 0.96 } else { 0.36 }
+        let lb: f32 = if on_tgt { 0.62 } else { 0.32 }
+        // Dotted connector from aim to target
+        let k: i32 = 1
+        while k < 10 {
+            let kf = k.to_f64() / 10.0
+            let lx = mx + (tx - mx) * kf
+            let ly = my + (ty - my) * kf
+            AdHost.draw_rect((lx - 1.0).to_f32(), (ly - 1.0).to_f32(), 2.0, 2.0, lr, lg, lb, 0.85)
+            k += 1
+        }
+        // Target ring
+        AdHost.draw_rect((tx - 9.0).to_f32(), (ty - 9.0).to_f32(), 18.0, 18.0, 0.14, 0.88, 0.56, 0.18)
+        AdHost.draw_rect_border((tx - 9.0).to_f32(), (ty - 9.0).to_f32(), 18.0, 18.0, 2.0, 0.22, 0.98, 0.68, 1.0)
+        // Aim dot
+        AdHost.draw_rect((mx - 4.0).to_f32(), (my - 4.0).to_f32(), 8.0, 8.0, 1.0, 0.88, 0.28, 1.0)
+        AdHost.draw_rect_border((mx - 5.0).to_f32(), (my - 5.0).to_f32(), 10.0, 10.0, 1.0, 0.05, 0.06, 0.08, 0.95)
+        let tag = if on_tgt { "ON-TARGET" } else { "OFF-TARGET" }
+        status_txt = "ERR: ${format_fixed(err_deg, 2)} deg ($tag)   DX: ${format_fixed(dy, 1)}  DY: ${format_fixed(dp, 1)}"
+        sr = lr
+        sg = lg
+        sb = lb
     }
 
     let (cur_err, pb_err) = ghost_compare_mean_err(ex.ghost)
-    host_draw_str((ax + 12.0).to_f32(), (ay + 12.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN = PB (${format_fixed(pb_err, 2)} deg avg err)")
-    host_draw_str((ax + 290.0).to_f32(), (ay + 12.0).to_f32(), 1.0, 1.0, 0.80, 0.26, 1.0, "AMBER = CURRENT (${format_fixed(cur_err, 2)} deg avg err)")
+    let avg_e = if use_pb { pb_err } else { cur_err }
+    host_draw_str((ax + 12.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN BOX = TARGET")
+    host_draw_str((ax + 178.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 1.0, 0.84, 0.28, 1.0, "AMBER DOT = AIM (AVG ${format_fixed(avg_e, 2)} deg)")
+    host_draw_str((ax + 12.0).to_f32(), (ay + ah - 18.0).to_f32(), 1.0, sr, sg, sb, 1.0, status_txt)
 
+    // Interactive timeline scrubber bar with on-target heatmap strip
+    let bx = ax
+    let by = p.y + 382.0
+    let bw = aw
+    let bh: f64 = 24.0
+    AdHost.draw_rect(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 0.08, 0.10, 0.14, 0.98)
+    let seg_cnt: u64 = 96
+    if n > 0 && dur_ms > 0.0 {
+        let si: u64 = 0
+        while si < seg_cnt {
+            let st_ms = (si.to_f64() + 0.5) / seg_cnt.to_f64() * dur_ms
+            if ghost_sample_at(pts, st_ms) is .Some(sp) {
+                let sdy = sp.cam_yaw - sp.tgt_yaw
+                let sdp = sp.cam_pitch - sp.tgt_pitch
+                let on_t = (sp.flags & 4) != 0 || std.f64.sqrt(sdy * sdy + sdp * sdp) <= 1.8
+                let sx = bx + (si.to_f64() / seg_cnt.to_f64()) * bw
+                let sw_s = bw / seg_cnt.to_f64() + 0.5
+                if on_t {
+                    AdHost.draw_rect(sx.to_f32(), (by + 4.0).to_f32(), sw_s.to_f32(), (bh - 8.0).to_f32(), 0.18, 0.78, 0.48, 0.65)
+                } else {
+                    AdHost.draw_rect(sx.to_f32(), (by + 8.0).to_f32(), sw_s.to_f32(), (bh - 16.0).to_f32(), 0.72, 0.24, 0.22, 0.42)
+                }
+            }
+            si += 1
+        }
+    }
+    AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 1.2, 0.30, 0.42, 0.56, 0.95)
+    let frac = if dur_ms > 0.0 { std.f64.clamp(t_now / dur_ms, 0.0, 1.0) } else { 0.0 }
+    let phx = bx + frac * bw
+    AdHost.draw_rect((phx - 2.0).to_f32(), (by - 3.0).to_f32(), 4.0, (bh + 6.0).to_f32(), 0.98, 0.99, 1.0, 1.0)
+
+    // Transport controls row
+    let cy_btn = p.y + 426.0
     let play_lbl = if ex.ghost.playing { "PAUSE" } else { "PLAY" }
-    ov_btn(p.x + 22.0, p.y + 404.0, 108.0, 34.0, play_lbl, ex.ghost.playing, acc)
-    ov_btn(p.x + 142.0, p.y + 404.0, 128.0, 34.0, "SPEED ${format_fixed(ex.ghost.speed, 1)}x", false, acc)
-    host_draw_str((p.x + 292.0).to_f32(), (p.y + 417.0).to_f32(), 1.25, 0.86, 0.92, 1.0, 1.0, "TIME: ${format_fixed(ex.ghost.play_ms / 1000.0, 1)}s / ${format_fixed(ghost_duration_ms(ex.ghost.pb_points) / 1000.0, 1)}s")
+    ov_btn(p.x + 22.0, cy_btn, 76.0, 34.0, play_lbl, ex.ghost.playing, acc)
+    ov_btn(p.x + 106.0, cy_btn, 48.0, 34.0, "-5s", false, acc)
+    ov_btn(p.x + 160.0, cy_btn, 36.0, 34.0, "<", false, acc)
+    ov_btn(p.x + 202.0, cy_btn, 36.0, 34.0, ">", false, acc)
+    ov_btn(p.x + 244.0, cy_btn, 48.0, 34.0, "+5s", false, acc)
+    ov_btn(p.x + 302.0, cy_btn, 76.0, 34.0, "${format_fixed(ex.ghost.speed, 1)}x", false, acc)
+    let has_pb = ex.ghost.pb_points.len() > 0
+    let view_lbl = if use_pb { "VIEW: PB" } else { if has_pb { "VIEW: CUR" } else { "NO MAP PB" } }
+    ov_btn(p.x + 388.0, cy_btn, 108.0, 34.0, view_lbl, use_pb, acc)
+    host_draw_str((p.x + 516.0).to_f32(), (cy_btn + 13.0).to_f32(), 1.25, 0.88, 0.94, 1.0, 1.0, "${format_fixed(t_now / 1000.0, 1)}s / ${format_fixed(dur_ms / 1000.0, 1)}s")
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 478.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "GREEN TIMELINE = ON-TARGET   |   < / > = +-0.25s   |   DRAG BAR TO SCRUB")
 }
 
 pub fn draw_active_overlay(mode: i32, cfg: AppConfig, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
@@ -483,12 +569,20 @@ pub fn handle_overlay_click(mode: i32, mx: f64, my: f64, sw: f64, sh: f64, has_c
             return (OACT_TRAIN_MODE, 2)
         }
     } else if mode == OVERLAY_GHOST {
-        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 404.0, w: 108.0, h: 34.0 }, mx, my) {
-            return (OACT_GHOST_PLAY, 0)
+        let bx = p.x + 22.0
+        let bw = p.w - 44.0
+        if rect_hit(UiRect { x: bx, y: p.y + 378.0, w: bw, h: 32.0 }, mx, my) {
+            let pct = (std.f64.clamp((mx - bx) / bw, 0.0, 1.0) * 1000.0 + 0.5).to_i32()
+            return (OACT_GHOST_SCRUB, pct)
         }
-        if rect_hit(UiRect { x: p.x + 142.0, y: p.y + 404.0, w: 128.0, h: 34.0 }, mx, my) {
-            return (OACT_GHOST_SPEED, 0)
-        }
+        let cy_btn = p.y + 426.0
+        if rect_hit(UiRect { x: p.x + 22.0, y: cy_btn, w: 76.0, h: 34.0 }, mx, my) { return (OACT_GHOST_PLAY, 0) }
+        if rect_hit(UiRect { x: p.x + 106.0, y: cy_btn, w: 48.0, h: 34.0 }, mx, my) { return (OACT_GHOST_JUMP_BACK, 0) }
+        if rect_hit(UiRect { x: p.x + 160.0, y: cy_btn, w: 36.0, h: 34.0 }, mx, my) { return (OACT_GHOST_STEP_BACK, 0) }
+        if rect_hit(UiRect { x: p.x + 202.0, y: cy_btn, w: 36.0, h: 34.0 }, mx, my) { return (OACT_GHOST_STEP_FWD, 0) }
+        if rect_hit(UiRect { x: p.x + 244.0, y: cy_btn, w: 48.0, h: 34.0 }, mx, my) { return (OACT_GHOST_JUMP_FWD, 0) }
+        if rect_hit(UiRect { x: p.x + 302.0, y: cy_btn, w: 76.0, h: 34.0 }, mx, my) { return (OACT_GHOST_SPEED, 0) }
+        if rect_hit(UiRect { x: p.x + 388.0, y: cy_btn, w: 108.0, h: 34.0 }, mx, my) { return (OACT_GHOST_VIEW, 0) }
     }
     (OACT_NONE, 0)
 }

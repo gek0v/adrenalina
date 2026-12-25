@@ -188,6 +188,8 @@ pub fn ghost_to_csv(pts: Vec<GhostPoint>) -> str {
 
 /// Loads a personal-best ghost CSV from disk for `scenario_idx`.
 pub fn ghost_load_pb(mut g: GhostReplay, scenario_idx: i32, path: str) -> bool needs { std.sys.Fs } {
+    g.pb_points.clear()
+    g.loaded_scenario = -1
     let text = try {
         std.sys.Fs.read_text(path)?
     } catch {
@@ -218,15 +220,15 @@ pub fn ghost_duration_ms(pts: Vec<GhostPoint>) -> f64 {
     if dur > 0.0 && std.f64.is_finite(dur) { dur } else { 0.0 }
 }
 
-/// Advances playback cursor `play_ms` by `dt_ms * speed`, wrapping modulo PB duration.
-pub fn ghost_tick(mut g: GhostReplay, dt_ms: f64) {
+/// Advances playback cursor `play_ms` by `dt_ms * speed`, wrapping modulo active replay duration.
+pub fn ghost_tick_active(mut g: GhostReplay, dt_ms: f64, use_pb: bool) {
     if !g.playing {
         return
     }
     if !std.f64.is_finite(dt_ms) || dt_ms <= 0.0 {
         return
     }
-    let dur = ghost_duration_ms(g.pb_points)
+    let dur = if use_pb { ghost_duration_ms(g.pb_points) } else { ghost_duration_ms(g.cur_points) }
     if dur <= 0.0 {
         g.play_ms = 0.0
         return
@@ -238,6 +240,16 @@ pub fn ghost_tick(mut g: GhostReplay, dt_ms: f64) {
     } else {
         g.play_ms = next_ms
     }
+}
+
+/// Seeks playback cursor `play_ms` clamped to `[0, active_duration]`.
+pub fn ghost_seek(mut g: GhostReplay, t_ms: f64, use_pb: bool) {
+    let dur = if use_pb { ghost_duration_ms(g.pb_points) } else { ghost_duration_ms(g.cur_points) }
+    if dur <= 0.0 || !std.f64.is_finite(t_ms) {
+        g.play_ms = 0.0
+        return
+    }
+    g.play_ms = std.f64.clamp(t_ms, 0.0, dur)
 }
 
 /// Linearly interpolates a ghost point at timestamp `t_ms` (clamping to endpoints).

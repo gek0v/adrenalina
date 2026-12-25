@@ -89,14 +89,16 @@ test "ghost_tick advances playback with speed and loops cleanly" {
     g.playing = true
     g.speed = 2.0
 
-    ghost_tick(mut g, 60.0)
+    ghost_tick_active(mut g, 60.0, true)
     assert ghost_approx_eq(g.play_ms, 120.0, 0.001)
-    ghost_tick(mut g, 60.0)
+    ghost_tick_active(mut g, 60.0, true)
     assert ghost_approx_eq(g.play_ms, 40.0, 0.001)
 
     g.playing = false
-    ghost_tick(mut g, 100.0)
+    ghost_tick_active(mut g, 100.0, true)
     assert ghost_approx_eq(g.play_ms, 40.0, 0.001)
+    ghost_seek(mut g, 150.0, true)
+    assert ghost_approx_eq(g.play_ms, 150.0, 0.001)
 }
 
 test "ghost_compare_mean_err computes current vs pb angular error" {
