@@ -1,0 +1,284 @@
+namespace adrenalina
+
+// Phase 9: Compact ghost replay buffer, CSV parser, linear interpolator, and error comparator.
+
+pub const GHOST_MAX_POINTS: u64 = 1024
+pub const GHOST_MIN_SAMPLE_MS: f64 = 45.0
+
+/// Single sampled camera/target state along a ghost replay timeline.
+@derive(Copy)
+pub struct GhostPoint {
+    pub t_ms: f64
+    pub cam_yaw: f64
+    pub cam_pitch: f64
+    pub tgt_yaw: f64
+    pub tgt_pitch: f64
+    pub flags: i32
+}
+
+/// Holds both the loaded personal-best ghost and the active round's sampled ghost.
+pub struct GhostReplay {
+    pub pb_points: Vec<GhostPoint>
+    pub cur_points: Vec<GhostPoint>
+    pub playing: bool
+    pub play_ms: f64
+    pub speed: f64
+    pub loaded_scenario: i32
+    pub last_sample_ms: f64
+}
+
+priv fn ghost_clean_f64(x: f64) -> f64 {
+    if std.f64.is_finite(x) { x } else { 0.0 }
+}
+
+priv fn ghost_wrap_diff(a: f64, b: f64) -> f64 {
+    let d = ghost_clean_f64(a) - ghost_clean_f64(b)
+    d - std.f64.floor((d + 180.0) / 360.0) * 360.0
+}
+
+priv fn ghost_lerp_angle(a: f64, b: f64, t: f64) -> f64 {
+    let ac = ghost_clean_f64(a)
+    let diff = ghost_wrap_diff(b, ac)
+    ac + diff * t
+}
+
+priv fn ghost_parse_f64_opt(val: str) -> Option<f64> {
+    try {
+        .Some(std.num.parse_f64(val.trim())?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn ghost_parse_i32_opt(val: str) -> Option<i32> {
+    try {
+        .Some(std.num.parse_i32(val.trim())?)
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+priv fn ghost_parse_row(line: str) -> Option<GhostPoint> {
+    let cols = line.split(",")
+    if cols.len() < 6 {
+        return .None
+    }
+    let .Some(t_ms) = ghost_parse_f64_opt(cols[0]) else { return .None }
+    let .Some(cam_yaw) = ghost_parse_f64_opt(cols[1]) else { return .None }
+    let .Some(cam_pitch) = ghost_parse_f64_opt(cols[2]) else { return .None }
+    let .Some(tgt_yaw) = ghost_parse_f64_opt(cols[3]) else { return .None }
+    let .Some(tgt_pitch) = ghost_parse_f64_opt(cols[4]) else { return .None }
+    let .Some(flags) = ghost_parse_i32_opt(cols[5]) else { return .None }
+    if !std.f64.is_finite(t_ms) || t_ms < 0.0 {
+        return .None
+    }
+    .Some(GhostPoint {
+        t_ms: t_ms,
+        cam_yaw: ghost_clean_f64(cam_yaw),
+        cam_pitch: ghost_clean_f64(cam_pitch),
+        tgt_yaw: ghost_clean_f64(tgt_yaw),
+        tgt_pitch: ghost_clean_f64(tgt_pitch),
+        flags: flags,
+    })
+}
+
+priv fn ghost_mean_err(pts: Vec<GhostPoint>) -> f64 {
+    let n = pts.len()
+    if n == 0 {
+        return 0.0
+    }
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    while i < n {
+        let p = pts[i]
+        let dy = ghost_wrap_diff(p.cam_yaw, p.tgt_yaw)
+        let dp = p.cam_pitch - p.tgt_pitch
+        sum += std.f64.hypot(dy, dp)
+        i += 1
+    }
+    sum / n.to_f64()
+}
+
+/// Creates a new `GhostReplay` with pre-reserved buffers for PB and active playback.
+pub fn ghost_new() -> GhostReplay {
+    GhostReplay {
+        pb_points: Vec.with_capacity<GhostPoint>(GHOST_MAX_POINTS),
+        cur_points: Vec.with_capacity<GhostPoint>(GHOST_MAX_POINTS),
+        playing: false,
+        play_ms: 0.0,
+        speed: 1.0,
+        loaded_scenario: -1,
+        last_sample_ms: -1000.0,
+    }
+}
+
+/// Clears the current round's sampled ghost buffer and resets playback position.
+pub fn ghost_reset_current(mut g: GhostReplay) {
+    g.cur_points.clear()
+    g.last_sample_ms = -1000.0
+    g.play_ms = 0.0
+}
+
+/// Appends a ghost sample if `>= 45 ms` elapsed since the last kept sample (capped at 1024 points).
+pub fn ghost_record_sample(
+    mut g: GhostReplay,
+    t_ms: f64,
+    cam_yaw: f64,
+    cam_pitch: f64,
+    tgt_yaw: f64,
+    tgt_pitch: f64,
+    flags: i32
+) {
+    if !std.f64.is_finite(t_ms) || t_ms < 0.0 {
+        return
+    }
+    let n = g.cur_points.len()
+    if n >= GHOST_MAX_POINTS {
+        return
+    }
+    if n > 0 && (t_ms - g.last_sample_ms) < GHOST_MIN_SAMPLE_MS {
+        return
+    }
+    g.cur_points.push(GhostPoint {
+        t_ms: t_ms,
+        cam_yaw: ghost_clean_f64(cam_yaw),
+        cam_pitch: ghost_clean_f64(cam_pitch),
+        tgt_yaw: ghost_clean_f64(tgt_yaw),
+        tgt_pitch: ghost_clean_f64(tgt_pitch),
+        flags: flags,
+    })
+    g.last_sample_ms = t_ms
+}
+
+/// Parses CSV text (`t_ms,cam_yaw,cam_pitch,tgt_yaw,tgt_pitch,flags`) into up to `GHOST_MAX_POINTS`.
+pub fn ghost_parse_csv(text: str) -> Vec<GhostPoint> {
+    let out = Vec.with_capacity<GhostPoint>(GHOST_MAX_POINTS)
+    let lines = text.lines()
+    let i: u64 = 0
+    let n = lines.len()
+    while i < n {
+        if out.len() >= GHOST_MAX_POINTS {
+            break
+        }
+        let line = lines[i].trim()
+        i += 1
+        if line.is_empty() || line.starts_with("#") || line.starts_with("t_ms,") {
+            continue
+        }
+        if ghost_parse_row(line) is .Some(pt) {
+            out.push(pt)
+        }
+    }
+    out
+}
+
+/// Serializes a ghost point sequence into CSV format compatible with `ghost_parse_csv`.
+pub fn ghost_to_csv(pts: Vec<GhostPoint>) -> str {
+    let out = "t_ms,cam_yaw,cam_pitch,tgt_yaw,tgt_pitch,flags\n"
+    let i: u64 = 0
+    let n = pts.len()
+    while i < n {
+        let p = pts[i]
+        out.push("${format_fixed(p.t_ms, 2)},${format_fixed(p.cam_yaw, 4)},${format_fixed(p.cam_pitch, 4)},${format_fixed(p.tgt_yaw, 4)},${format_fixed(p.tgt_pitch, 4)},${p.flags}\n")
+        i += 1
+    }
+    out
+}
+
+/// Loads a personal-best ghost CSV from disk for `scenario_idx`.
+pub fn ghost_load_pb(mut g: GhostReplay, scenario_idx: i32, path: str) -> bool needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        }
+        std.Malformed { .. } => {
+            return false
+        }
+    }
+    let parsed = ghost_parse_csv(text)
+    if parsed.len() == 0 {
+        return false
+    }
+    g.pb_points = move parsed
+    g.loaded_scenario = scenario_idx
+    g.play_ms = 0.0
+    true
+}
+
+/// Total duration in milliseconds between the first and last recorded ghost point.
+pub fn ghost_duration_ms(pts: Vec<GhostPoint>) -> f64 {
+    let n = pts.len()
+    if n < 2 {
+        return 0.0
+    }
+    let dur = pts[n - 1].t_ms - pts[0].t_ms
+    if dur > 0.0 && std.f64.is_finite(dur) { dur } else { 0.0 }
+}
+
+/// Advances playback cursor `play_ms` by `dt_ms * speed`, wrapping modulo PB duration.
+pub fn ghost_tick(mut g: GhostReplay, dt_ms: f64) {
+    if !g.playing {
+        return
+    }
+    if !std.f64.is_finite(dt_ms) || dt_ms <= 0.0 {
+        return
+    }
+    let dur = ghost_duration_ms(g.pb_points)
+    if dur <= 0.0 {
+        g.play_ms = 0.0
+        return
+    }
+    let spd = if g.speed > 0.0 && std.f64.is_finite(g.speed) { g.speed } else { 1.0 }
+    let next_ms = g.play_ms + dt_ms * spd
+    if next_ms >= dur {
+        g.play_ms = next_ms - std.f64.floor(next_ms / dur) * dur
+    } else {
+        g.play_ms = next_ms
+    }
+}
+
+/// Linearly interpolates a ghost point at timestamp `t_ms` (clamping to endpoints).
+pub fn ghost_sample_at(pts: Vec<GhostPoint>, t_ms: f64) -> Option<GhostPoint> {
+    let n = pts.len()
+    if n == 0 || !std.f64.is_finite(t_ms) {
+        return .None
+    }
+    let first = pts[0]
+    if n == 1 || t_ms <= first.t_ms {
+        return .Some(first)
+    }
+    let last = pts[n - 1]
+    if t_ms >= last.t_ms {
+        return .Some(last)
+    }
+    let i: u64 = 1
+    while i < n {
+        let b = pts[i]
+        if t_ms <= b.t_ms {
+            let a = pts[i - 1]
+            let dt = b.t_ms - a.t_ms
+            let frac = if dt > 0.000001 { std.f64.clamp((t_ms - a.t_ms) / dt, 0.0, 1.0) } else { 0.0 }
+            let fl = if frac < 1.0 { a.flags } else { b.flags }
+            return .Some(GhostPoint {
+                t_ms: t_ms,
+                cam_yaw: ghost_lerp_angle(a.cam_yaw, b.cam_yaw, frac),
+                cam_pitch: a.cam_pitch + (b.cam_pitch - a.cam_pitch) * frac,
+                tgt_yaw: ghost_lerp_angle(a.tgt_yaw, b.tgt_yaw, frac),
+                tgt_pitch: a.tgt_pitch + (b.tgt_pitch - a.tgt_pitch) * frac,
+                flags: fl,
+            })
+        }
+        i += 1
+    }
+    .Some(last)
+}
+
+/// Compares mean angular camera-to-target error (deg): `(cur_mean_err_deg, pb_mean_err_deg)`.
+pub fn ghost_compare_mean_err(g: GhostReplay) -> (f64, f64) {
+    let cur_err = ghost_mean_err(g.cur_points)
+    let pb_err = ghost_mean_err(g.pb_points)
+    (cur_err, pb_err)
+}

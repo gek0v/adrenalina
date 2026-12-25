@@ -1,0 +1,135 @@
+namespace adrenalina
+
+fn ghost_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn sample_ghost_csv() -> str {
+    let s = "# ghost pb\n"
+    s.push("t_ms,cam_yaw,cam_pitch,tgt_yaw,tgt_pitch,flags\n")
+    s.push("0.0,0.0,0.0,2.0,0.0,0\n")
+    s.push("100.0,4.0,2.0,6.0,2.0,1\n")
+    s.push("200.0,8.0,4.0,10.0,4.0,0\n")
+    s
+}
+
+test "ghost_parse_csv parses valid rows and skips comments header and bad lines" {
+    let raw = sample_ghost_csv()
+    raw.push("\n")
+    raw.push("too,few,cols\n")
+    raw.push("bad,1.0,2.0,3.0,4.0,0\n")
+    raw.push("-5.0,1.0,2.0,3.0,4.0,0\n")
+    let pts = ghost_parse_csv(raw)
+    assert pts.len() == 3
+    assert ghost_approx_eq(pts[0].t_ms, 0.0, 0.001)
+    assert ghost_approx_eq(pts[1].cam_yaw, 4.0, 0.001)
+    assert pts[1].flags == 1
+    assert ghost_approx_eq(pts[2].tgt_pitch, 4.0, 0.001)
+    assert ghost_approx_eq(ghost_duration_ms(pts), 200.0, 0.001)
+}
+
+test "ghost_record_sample enforces 45ms rate limit and reset clears buffer" {
+    let g = ghost_new()
+    ghost_record_sample(mut g, 0.0, 0.0, 0.0, 1.0, 0.0, 0)
+    ghost_record_sample(mut g, 20.0, 1.0, 0.0, 1.0, 0.0, 0)
+    ghost_record_sample(mut g, 44.0, 2.0, 0.0, 1.0, 0.0, 0)
+    ghost_record_sample(mut g, 45.0, 3.0, 0.0, 1.0, 0.0, 1)
+    ghost_record_sample(mut g, 95.0, 6.0, 1.0, 2.0, 1.0, 0)
+    assert g.cur_points.len() == 3
+    assert ghost_approx_eq(g.cur_points[1].cam_yaw, 3.0, 0.001)
+    assert g.cur_points[1].flags == 1
+
+    ghost_reset_current(mut g)
+    assert g.cur_points.len() == 0
+    assert ghost_approx_eq(g.play_ms, 0.0, 0.001)
+}
+
+test "ghost_record_sample caps buffer at GHOST_MAX_POINTS" {
+    let g = ghost_new()
+    let i: u64 = 0
+    while i < GHOST_MAX_POINTS + 20 {
+        let t = i.to_f64() * 50.0
+        ghost_record_sample(mut g, t, 0.0, 0.0, 0.0, 0.0, 0)
+        i += 1
+    }
+    assert g.cur_points.len() == GHOST_MAX_POINTS
+}
+
+test "ghost_sample_at linearly interpolates and clamps endpoints" {
+    let pts = ghost_parse_csv(sample_ghost_csv())
+    let .Some(mid) = ghost_sample_at(pts, 50.0) else {
+        assert false
+        return
+    }
+    assert ghost_approx_eq(mid.t_ms, 50.0, 0.001)
+    assert ghost_approx_eq(mid.cam_yaw, 2.0, 0.001)
+    assert ghost_approx_eq(mid.cam_pitch, 1.0, 0.001)
+    assert ghost_approx_eq(mid.tgt_yaw, 4.0, 0.001)
+    assert mid.flags == 0
+
+    let .Some(before) = ghost_sample_at(pts, -10.0) else {
+        assert false
+        return
+    }
+    assert ghost_approx_eq(before.t_ms, 0.0, 0.001)
+
+    let .Some(after) = ghost_sample_at(pts, 500.0) else {
+        assert false
+        return
+    }
+    assert ghost_approx_eq(after.t_ms, 200.0, 0.001)
+
+    let empty: Vec<GhostPoint> = []
+    assert ghost_sample_at(empty, 50.0).is_none()
+}
+
+test "ghost_tick advances playback with speed and loops cleanly" {
+    let g = ghost_new()
+    g.pb_points = ghost_parse_csv(sample_ghost_csv())
+    g.playing = true
+    g.speed = 2.0
+
+    ghost_tick(mut g, 60.0)
+    assert ghost_approx_eq(g.play_ms, 120.0, 0.001)
+    ghost_tick(mut g, 60.0)
+    assert ghost_approx_eq(g.play_ms, 40.0, 0.001)
+
+    g.playing = false
+    ghost_tick(mut g, 100.0)
+    assert ghost_approx_eq(g.play_ms, 40.0, 0.001)
+}
+
+test "ghost_compare_mean_err computes current vs pb angular error" {
+    let g = ghost_new()
+    // PB points each have yaw error 2.0, pitch error 0.0 -> mean 2.0 deg
+    g.pb_points = ghost_parse_csv(sample_ghost_csv())
+    // Current points: err 3-4-5 triangle -> 5.0 deg, and err 0-1-0 -> 1.0 deg => mean 3.0 deg
+    ghost_record_sample(mut g, 0.0, 3.0, 4.0, 0.0, 0.0, 0)
+    ghost_record_sample(mut g, 100.0, 1.0, 0.0, 0.0, 0.0, 0)
+
+    let (cur_err, pb_err) = ghost_compare_mean_err(g)
+    assert ghost_approx_eq(cur_err, 3.0, 0.001)
+    assert ghost_approx_eq(pb_err, 2.0, 0.001)
+}
+
+test "ghost_load_pb loads via MemFs and handles missing file" {
+    let g = ghost_new()
+    provide { std.sys.MemFs } {
+        let missing = ghost_load_pb(mut g, 1, "data/sessions/__missing_ghost__.csv")
+        assert !missing
+        assert g.pb_points.len() == 0
+
+        let wrote = try {
+            std.sys.write_text("ghost_pb_1.csv", sample_ghost_csv())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        assert wrote
+
+        let ok = ghost_load_pb(mut g, 1, "ghost_pb_1.csv")
+        assert ok
+        assert g.loaded_scenario == 1
+        assert g.pb_points.len() == 3
+    }
+}

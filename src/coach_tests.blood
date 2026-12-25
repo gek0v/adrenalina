@@ -1,0 +1,102 @@
+namespace adrenalina
+
+priv fn coach_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "coach_default_state is uncalibrated and not loaded" {
+    let st = coach_default_state()
+    assert !st.loaded
+    assert st.next_scenario_idx == SCENARIO_STATIC
+    assert st.next_scenario_name == "1w6ts"
+    assert st.pillar == "STATIC"
+    assert !coach_cold_start_ready(st)
+    assert coach_rank_label(st.rating_static, st.rd_static) == "CALIBRATING"
+    assert coach_rank_label(st.rating_smooth, st.rd_smooth) == "CALIBRATING"
+}
+
+test "coach_parse_state parses key-value fields and skips comments" {
+    let text = "# adrenalina coach v1\n\n"
+    text.push("next_scenario_idx=2\n")
+    text.push("next_scenario_name=Reactive\n")
+    text.push("pillar=REACTIVE\n")
+    text.push("focus=REACTIVITY\n")
+    text.push("confidence=0.82\n")
+    text.push("rating_static=1740.5\n")
+    text.push("rd_static=95.0\n")
+    text.push("rating_smooth=1480.0\n")
+    text.push("rd_smooth=140.0\n")
+    text.push("rating_reactive=1180.0\n")
+    text.push("rd_reactive=260.0\n")
+    text.push("rating_switching=1610.0\n")
+    text.push("rd_switching=110.0\n")
+    text.push("peak=1740.5\n")
+    text.push("avg=1502.6\n")
+    text.push("versatility=78.4\n")
+    text.push("cold_start_done=4\n")
+    text.push("cold_start_total=4\n")
+    text.push("defect=OVERSHOOT\n")
+    text.push("drill_file=data/drills/fix_overshoot.admap\n")
+    text.push("rationale=Target your weakest reactive pillar.\n")
+    text.push("biomech_why=High late-flick deceleration jitter.\n")
+    text.push("remeasure=Play 2 runs of Reactive after drill.\n")
+    text.push("sens_status=SLIGHTLY FAST\n")
+    text.push("train_sens_cm=36.7\n")
+    text.push("train_sens_note=Try FINE +10% for 2 rounds.\n")
+    text.push("unknown_future_key=ignored\n")
+
+    let st = coach_parse_state(text)
+    assert st.loaded
+    assert st.next_scenario_idx == SCENARIO_REACTIVE
+    assert st.next_scenario_name == "Reactive"
+    assert st.pillar == "REACTIVE"
+    assert st.focus == "REACTIVITY"
+    assert coach_approx_eq(st.confidence, 0.82, 0.001)
+    assert coach_approx_eq(st.peak, 1740.5, 0.01)
+    assert coach_approx_eq(st.avg, 1502.6, 0.01)
+    assert coach_approx_eq(st.versatility, 78.4, 0.01)
+    assert coach_cold_start_ready(st)
+    assert st.defect == "OVERSHOOT"
+    assert st.drill_file == "data/drills/fix_overshoot.admap"
+    assert st.sens_status == "SLIGHTLY FAST"
+    assert coach_approx_eq(st.train_sens_cm, 36.7, 0.01)
+
+    let (rs, rds) = coach_pillar_rating(st, SCENARIO_STATIC)
+    assert coach_approx_eq(rs, 1740.5, 0.01)
+    assert coach_approx_eq(rds, 95.0, 0.01)
+
+    let (rm, rdm) = coach_pillar_rating(st, SCENARIO_SMOOTH)
+    assert coach_approx_eq(rm, 1480.0, 0.01)
+    assert coach_approx_eq(rdm, 140.0, 0.01)
+
+    let (rr, rdr) = coach_pillar_rating(st, SCENARIO_REACTIVE)
+    assert coach_approx_eq(rr, 1180.0, 0.01)
+    assert coach_approx_eq(rdr, 260.0, 0.01)
+
+    let (rw, rdw) = coach_pillar_rating(st, SCENARIO_SWITCH)
+    assert coach_approx_eq(rw, 1610.0, 0.01)
+    assert coach_approx_eq(rdw, 110.0, 0.01)
+}
+
+test "coach_parse_state respects explicit loaded=0 and bad numeric values" {
+    let text = "loaded=0\nnext_scenario_idx=99\nconfidence=not_a_num\nrating_static=NaN\n"
+    let st = coach_parse_state(text)
+    assert !st.loaded
+    assert st.next_scenario_idx == SCENARIO_SWITCH
+    assert st.next_scenario_name == "PatTS"
+    assert st.pillar == "SWITCH"
+    assert coach_approx_eq(st.confidence, 0.0, 0.001)
+    assert coach_approx_eq(st.rating_static, 1500.0, 0.001)
+}
+
+test "coach_rank_label gates high rd and assigns agnostic tiers" {
+    assert coach_rank_label(2200.0, 200.1) == "CALIBRATING"
+    assert coach_rank_label(1800.0, 350.0) == "CALIBRATING"
+    assert coach_rank_label(950.0, 199.0) == "BRONZE"
+    assert coach_rank_label(1150.0, 150.0) == "SILVER"
+    assert coach_rank_label(1350.0, 120.0) == "GOLD"
+    assert coach_rank_label(1550.0, 100.0) == "PLATINUM"
+    assert coach_rank_label(1750.0, 90.0) == "DIAMOND"
+    assert coach_rank_label(1950.0, 80.0) == "MASTER"
+    assert coach_rank_label(2150.0, 75.0) == "APEX"
+}

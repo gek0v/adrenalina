@@ -1,0 +1,288 @@
+namespace adrenalina
+
+/// Physical mouse DPI calibration state from a measured ruler swipe.
+pub struct DpiCalibState {
+    pub active: bool
+    pub target_cm: f64
+    pub accum_counts: i64
+    pub result_dpi: f64
+    pub has_result: bool
+    pub status_msg: str
+}
+
+/// Three-band A/B sensitivity sweep (`-12%`, `base`, `+12%`) with anti-placebo checks.
+@derive(Copy)
+pub struct SensSweepState {
+    pub base_cm360: f64
+    pub count_0: i32
+    pub count_1: i32
+    pub count_2: i32
+    pub sum_0: f64
+    pub sum_1: f64
+    pub sum_2: f64
+}
+
+/// Temporary error-augmentation training sensitivity state that auto-reverts to base.
+@derive(Copy)
+pub struct TrainSensState {
+    pub enabled: bool
+    pub mode: i32
+    pub rounds_left: i32
+    pub base_cm360: f64
+}
+
+priv fn sens_safe_positive(val: f64, fallback: f64) -> f64 {
+    if !std.f64.is_finite(val) || val <= 0.0 {
+        fallback
+    } else {
+        val
+    }
+}
+
+/// Creates a new idle physical DPI calibrator defaulting to a 10 cm swipe.
+pub fn dpi_calib_new() -> DpiCalibState {
+    DpiCalibState {
+        active: false,
+        target_cm: 10.0,
+        accum_counts: 0,
+        result_dpi: 0.0,
+        has_result: false,
+        status_msg: "READY (10 cm)",
+    }
+}
+
+/// Starts a fresh calibration swipe for `target_cm` (presets: 10, 20, 30 cm).
+pub fn dpi_calib_start(mut c: DpiCalibState, target_cm: f64) {
+    let safe_cm = std.f64.clamp(sens_safe_positive(target_cm, 10.0), 1.0, 100.0)
+    c.active = true
+    c.target_cm = safe_cm
+    c.accum_counts = 0
+    c.result_dpi = 0.0
+    c.has_result = false
+    c.status_msg = "SWIPE ${format_fixed(safe_cm, 0)} cm NOW..."
+}
+
+/// Accumulates absolute raw horizontal counts while calibration is active.
+pub fn dpi_calib_add_dx(mut c: DpiCalibState, dx_counts: i32) {
+    if !c.active {
+        return
+    }
+    let dx64: i64 = dx_counts.to_i64()
+    let mag: i64 = if dx64 < 0 { 0 - dx64 } else { dx64 }
+    c.accum_counts += mag
+}
+
+/// Finalizes calibration, computes true DPI via `calibrate_dpi`, and formats drift vs nominal.
+pub fn dpi_calib_finish(mut c: DpiCalibState, nominal_dpi: f64) -> f64 {
+    c.active = false
+    if c.accum_counts < 100 {
+        c.result_dpi = 0.0
+        c.has_result = false
+        c.status_msg = "SWIPE TOO SHORT (<100 counts)"
+        return 0.0
+    }
+    let counts_f: f64 = c.accum_counts.to_f64()
+    let dist_cm: f64 = sens_safe_positive(c.target_cm, 10.0)
+    let measured: f64 = 0.0
+    if counts_f > 0.0 && dist_cm > 0.0 {
+        measured = calibrate_dpi(counts_f, dist_cm)
+    }
+    c.result_dpi = measured
+    c.has_result = measured > 0.0
+    if std.f64.is_finite(nominal_dpi) && nominal_dpi > 0.0 {
+        let drift_pct: f64 = ((measured - nominal_dpi) / nominal_dpi) * 100.0
+        let sign = if drift_pct >= 0.0 { "+" } else { "" }
+        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI (${sign}${format_fixed(drift_pct, 1)}%)"
+    } else {
+        c.status_msg = "TRUE ${format_fixed(measured, 1)} DPI"
+    }
+    measured
+}
+
+/// Creates a new A/B sensitivity sweep centered around `base_cm360`.
+pub fn sweep_new(base_cm360: f64) -> SensSweepState {
+    SensSweepState {
+        base_cm360: sens_safe_positive(base_cm360, 40.0),
+        count_0: 0,
+        count_1: 0,
+        count_2: 0,
+        sum_0: 0.0,
+        sum_1: 0.0,
+        sum_2: 0.0,
+    }
+}
+
+/// Returns physical `cm/360` for sweep band `0` (`-12%`), `1` (`base`), or `2` (`+12%`).
+pub fn sweep_band_cm360(s: SensSweepState, band: i32) -> f64 {
+    if band == 0 {
+        s.base_cm360 * 0.88
+    } else if band == 2 {
+        s.base_cm360 * 1.12
+    } else {
+        s.base_cm360
+    }
+}
+
+/// Returns the recorded mean metric score for a band, or `0.0` if no runs exist.
+pub fn sweep_band_mean(s: SensSweepState, band: i32) -> f64 {
+    if band == 0 && s.count_0 > 0 {
+        s.sum_0 / s.count_0.to_f64()
+    } else if band == 1 && s.count_1 > 0 {
+        s.sum_1 / s.count_1.to_f64()
+    } else if band == 2 && s.count_2 > 0 {
+        s.sum_2 / s.count_2.to_f64()
+    } else {
+        0.0
+    }
+}
+
+/// Records one round's score or smoothness metric under band `0`, `1`, or `2`.
+pub fn sweep_record(mut s: SensSweepState, band: i32, metric_score: f64) {
+    if !std.f64.is_finite(metric_score) {
+        return
+    }
+    if band == 0 {
+        s.count_0 += 1
+        s.sum_0 += metric_score
+    } else if band == 1 {
+        s.count_1 += 1
+        s.sum_1 += metric_score
+    } else if band == 2 {
+        s.count_2 += 1
+        s.sum_2 += metric_score
+    }
+}
+
+priv fn sweep_band_label(band: i32) -> str {
+    if band == 0 {
+        "-12% FAST"
+    } else if band == 2 {
+        "+12% SLOW"
+    } else {
+        "BASE"
+    }
+}
+
+/// Picks the best sweep band with anti-placebo warnings.
+/// Returns `(-1, msg)` until every band has at least 1 recorded run.
+pub fn sweep_best_band(s: SensSweepState) -> (i32, str) {
+    if s.count_0 < 1 || s.count_1 < 1 || s.count_2 < 1 {
+        return (-1, "RUN ALL 3 BANDS FIRST")
+    }
+    let m0: f64 = s.sum_0 / s.count_0.to_f64()
+    let m1: f64 = s.sum_1 / s.count_1.to_f64()
+    let m2: f64 = s.sum_2 / s.count_2.to_f64()
+
+    let best: i32 = 1
+    let best_m: f64 = m1
+    let runner_m: f64 = if m0 >= m2 { m0 } else { m2 }
+    if m0 > best_m {
+        best = 0
+        best_m = m0
+        runner_m = if m1 >= m2 { m1 } else { m2 }
+    }
+    if m2 > best_m {
+        best = 2
+        best_m = m2
+        runner_m = if m0 >= m1 { m0 } else { m1 }
+    }
+
+    let min_runs: i32 = s.count_0
+    if s.count_1 < min_runs {
+        min_runs = s.count_1
+    }
+    if s.count_2 < min_runs {
+        min_runs = s.count_2
+    }
+
+    let lbl = sweep_band_label(best)
+    let note: str = "${lbl} (WINNER)"
+    if min_runs < 2 {
+        note = "${lbl} (LOW CONF - 1 RUN/BAND)"
+    } else if best_m > 0.0 && ((best_m - runner_m) / best_m) < 0.02 {
+        note = "${lbl} (CLOSE - MORE RUNS)"
+    }
+    (best, note)
+}
+
+/// Creates a disabled temporary training sensitivity state.
+pub fn train_sens_new() -> TrainSensState {
+    TrainSensState {
+        enabled: false,
+        mode: 0,
+        rounds_left: 0,
+        base_cm360: 40.0,
+    }
+}
+
+/// Activates temporary error-augmentation sensitivity (`1=FINE`, `2=DECISIVE`) for `rounds`.
+pub fn train_sens_activate(mut ts: TrainSensState, mode: i32, rounds: i32, base_cm360: f64) {
+    let safe_base = sens_safe_positive(base_cm360, 40.0)
+    ts.base_cm360 = safe_base
+    if (mode != 1 && mode != 2) || rounds <= 0 {
+        ts.enabled = false
+        ts.mode = 0
+        ts.rounds_left = 0
+        return
+    }
+    ts.enabled = true
+    ts.mode = mode
+    ts.rounds_left = rounds
+}
+
+/// Returns the effective `cm/360` for the current round (`base * 0.90` for FINE, `base * 1.11` for DECISIVE).
+pub fn train_sens_effective_cm360(ts: TrainSensState, base_cm360: f64) -> f64 {
+    let base = sens_safe_positive(base_cm360, ts.base_cm360)
+    if !ts.enabled || ts.rounds_left <= 0 {
+        return base
+    }
+    if ts.mode == 1 {
+        base * 0.90
+    } else if ts.mode == 2 {
+        base * 1.11
+    } else {
+        base
+    }
+}
+
+/// Advances the round countdown. Returns `true` on the exact round it auto-reverts to base.
+pub fn train_sens_on_round_done(mut ts: TrainSensState) -> bool {
+    if !ts.enabled || ts.rounds_left <= 0 {
+        ts.enabled = false
+        ts.mode = 0
+        ts.rounds_left = 0
+        return false
+    }
+    ts.rounds_left -= 1
+    if ts.rounds_left <= 0 {
+        ts.enabled = false
+        ts.mode = 0
+        ts.rounds_left = 0
+        return true
+    }
+    false
+}
+
+/// Computes `(mdm_multiplier, zoom_cm_per_360)` reusing `mdm_multiplier` from `sensitivity.blood`.
+pub fn ads_sens_preview(base_cm360: f64, base_vfov: f64, zoom_vfov: f64, coeff_p: f64) -> (f64, f64) {
+    let safe_cm = sens_safe_positive(base_cm360, 40.0)
+    let safe_base: f64 = if std.f64.is_finite(base_vfov) { std.f64.clamp(base_vfov, 1.0, 179.0) } else { 70.53 }
+    let safe_zoom: f64 = if std.f64.is_finite(zoom_vfov) { std.f64.clamp(zoom_vfov, 1.0, 179.0) } else { safe_base }
+    let safe_p: f64 = if std.f64.is_finite(coeff_p) && coeff_p >= 0.0 { coeff_p } else { 0.0 }
+    let mult: f64 = 1.0
+    if safe_base > 0.0 && safe_base < 180.0 && safe_zoom > 0.0 && safe_zoom < 180.0 && safe_p >= 0.0 {
+        mult = mdm_multiplier(safe_base, safe_zoom, safe_p)
+    }
+    let zoom_cm: f64 = if mult > 0.0 { safe_cm / mult } else { safe_cm }
+    (mult, zoom_cm)
+}
+
+/// Returns the display label for an acceleration curve preset index (`0..3`).
+pub fn accel_curve_label(idx: i32) -> str {
+    match idx {
+        1 => "LINEAR (SOFT)"
+        2 => "NATURAL"
+        3 => "MOTIV"
+        _ => "FLAT (NONE)"
+    }
+}

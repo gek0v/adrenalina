@@ -17,6 +17,7 @@ __pycache__/
 
 # Local telemetry & model artifacts
 data/sessions/
+data/models/
 logs/
 adrenalina_config.cfg
 *.parquet

@@ -1,0 +1,309 @@
+namespace adrenalina
+
+/// Parsed coaching state emitted by the offline Python ML pipeline
+/// into `data/sessions/coach_state.txt` (compact `key=value` format).
+pub struct CoachState {
+    pub loaded: bool
+    pub next_scenario_idx: i32
+    pub next_scenario_name: str
+    pub pillar: str
+    pub focus: str
+    pub confidence: f64
+    pub rating_static: f64
+    pub rd_static: f64
+    pub rating_smooth: f64
+    pub rd_smooth: f64
+    pub rating_reactive: f64
+    pub rd_reactive: f64
+    pub rating_switching: f64
+    pub rd_switching: f64
+    pub peak: f64
+    pub avg: f64
+    pub versatility: f64
+    pub cold_start_done: i32
+    pub cold_start_total: i32
+    pub defect: str
+    pub drill_file: str
+    pub rationale: str
+    pub biomech_why: str
+    pub remeasure: str
+    pub sens_status: str
+    pub train_sens_cm: f64
+    pub train_sens_note: str
+}
+
+priv fn coach_clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+priv fn coach_parse_i32_or(val: str, fallback: i32) -> i32 {
+    try {
+        std.num.parse_i32(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+        std.Overflow { .. } => fallback
+    }
+}
+
+priv fn coach_parse_f64_or(val: str, fallback: f64) -> f64 {
+    let parsed = try {
+        std.num.parse_f64(val)?
+    } catch {
+        std.Malformed { .. } => fallback
+    }
+    if !std.f64.is_finite(parsed) {
+        return fallback
+    }
+    parsed
+}
+
+priv fn coach_parse_rating(val: str, fallback: f64) -> f64 {
+    std.f64.clamp(coach_parse_f64_or(val, fallback), 0.0, 4000.0)
+}
+
+priv fn coach_parse_rd(val: str, fallback: f64) -> f64 {
+    std.f64.clamp(coach_parse_f64_or(val, fallback), 0.0, 600.0)
+}
+
+priv fn coach_parse_nonneg_f64(val: str, fallback: f64) -> f64 {
+    let parsed = coach_parse_f64_or(val, fallback)
+    if parsed < 0.0 { 0.0 } else { parsed }
+}
+
+priv fn coach_parse_bool(val: str) -> bool {
+    val == "1" || val == "true" || val == "TRUE" || val == "True"
+}
+
+/// Returns default pre-calibration coach state used when no state file exists.
+pub fn coach_default_state() -> CoachState {
+    CoachState {
+        loaded: false,
+        next_scenario_idx: SCENARIO_STATIC,
+        next_scenario_name: "1w6ts",
+        pillar: "STATIC",
+        focus: "CALIBRATION",
+        confidence: 0.0,
+        rating_static: 1500.0,
+        rd_static: 350.0,
+        rating_smooth: 1500.0,
+        rd_smooth: 350.0,
+        rating_reactive: 1500.0,
+        rd_reactive: 350.0,
+        rating_switching: 1500.0,
+        rd_switching: 350.0,
+        peak: 0.0,
+        avg: 0.0,
+        versatility: 0.0,
+        cold_start_done: 0,
+        cold_start_total: SCENARIO_COUNT,
+        defect: "NONE",
+        drill_file: "",
+        rationale: "Play all 4 core scenarios to calibrate your skill profile.",
+        biomech_why: "",
+        remeasure: "",
+        sens_status: "OK",
+        train_sens_cm: 0.0,
+        train_sens_note: "",
+    }
+}
+
+priv fn coach_apply_kv(mut st: CoachState, key: str, val: str) -> bool {
+    if key == "loaded" {
+        st.loaded = coach_parse_bool(val)
+        return true
+    } else if key == "next_scenario_idx" {
+        let raw_idx = coach_parse_i32_or(val, st.next_scenario_idx)
+        st.next_scenario_idx = coach_clamp_i32(raw_idx, 0, SCENARIO_COUNT - 1)
+        return true
+    } else if key == "next_scenario_name" {
+        st.next_scenario_name = val.clone()
+        return true
+    } else if key == "pillar" {
+        st.pillar = val.clone()
+        return true
+    } else if key == "focus" {
+        st.focus = val.clone()
+        return true
+    } else if key == "confidence" {
+        st.confidence = std.f64.clamp(coach_parse_f64_or(val, st.confidence), 0.0, 1.0)
+        return true
+    } else if key == "rating_static" {
+        st.rating_static = coach_parse_rating(val, st.rating_static)
+        return true
+    } else if key == "rd_static" {
+        st.rd_static = coach_parse_rd(val, st.rd_static)
+        return true
+    } else if key == "rating_smooth" {
+        st.rating_smooth = coach_parse_rating(val, st.rating_smooth)
+        return true
+    } else if key == "rd_smooth" {
+        st.rd_smooth = coach_parse_rd(val, st.rd_smooth)
+        return true
+    } else if key == "rating_reactive" {
+        st.rating_reactive = coach_parse_rating(val, st.rating_reactive)
+        return true
+    } else if key == "rd_reactive" {
+        st.rd_reactive = coach_parse_rd(val, st.rd_reactive)
+        return true
+    } else if key == "rating_switching" {
+        st.rating_switching = coach_parse_rating(val, st.rating_switching)
+        return true
+    } else if key == "rd_switching" {
+        st.rd_switching = coach_parse_rd(val, st.rd_switching)
+        return true
+    } else if key == "peak" {
+        st.peak = coach_parse_nonneg_f64(val, st.peak)
+        return true
+    } else if key == "avg" {
+        st.avg = coach_parse_nonneg_f64(val, st.avg)
+        return true
+    } else if key == "versatility" {
+        st.versatility = coach_parse_nonneg_f64(val, st.versatility)
+        return true
+    } else if key == "cold_start_done" {
+        let v = coach_parse_i32_or(val, st.cold_start_done)
+        st.cold_start_done = if v < 0 { 0 } else { v }
+        return true
+    } else if key == "cold_start_total" {
+        let v = coach_parse_i32_or(val, st.cold_start_total)
+        st.cold_start_total = if v < 0 { 0 } else { v }
+        return true
+    } else if key == "defect" {
+        st.defect = val.clone()
+        return true
+    } else if key == "drill_file" {
+        st.drill_file = val.clone()
+        return true
+    } else if key == "rationale" {
+        st.rationale = val.clone()
+        return true
+    } else if key == "biomech_why" {
+        st.biomech_why = val.clone()
+        return true
+    } else if key == "remeasure" {
+        st.remeasure = val.clone()
+        return true
+    } else if key == "sens_status" {
+        st.sens_status = val.clone()
+        return true
+    } else if key == "train_sens_cm" {
+        st.train_sens_cm = coach_parse_nonneg_f64(val, st.train_sens_cm)
+        return true
+    } else if key == "train_sens_note" {
+        st.train_sens_note = val.clone()
+        return true
+    }
+    false
+}
+
+/// Parses `key=value` coach state text emitted by `ml/map_generator.py`.
+/// Comments (`#`) and blank lines are skipped; unknown keys are ignored.
+pub fn coach_parse_state(text: str) -> CoachState {
+    let st = coach_default_state()
+    let saw_loaded: bool = false
+    let saw_any: bool = false
+    let saw_name: bool = false
+    let saw_pillar: bool = false
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let eq = try {
+            line.find("=")?
+        } catch {
+            NotFound { .. } => {
+                continue
+            }
+        }
+        let key = line[0..eq].trim()
+        let val = line[(eq + 1)..line.len()].trim()
+        if key == "loaded" {
+            saw_loaded = true
+        } else if key == "next_scenario_name" && !val.is_empty() {
+            saw_name = true
+        } else if key == "pillar" && !val.is_empty() {
+            saw_pillar = true
+        }
+        let matched = coach_apply_kv(mut st, key, val)
+        if matched {
+            saw_any = true
+        }
+    }
+    if !saw_loaded && saw_any {
+        st.loaded = true
+    }
+    if !saw_name {
+        st.next_scenario_name = scenario_name(st.next_scenario_idx)
+    }
+    if !saw_pillar {
+        st.pillar = scenario_pillar(st.next_scenario_idx)
+    }
+    st
+}
+
+/// Loads `coach_state.txt` from disk, falling back to `coach_default_state()` on error.
+pub fn coach_load_state(path: str) -> CoachState needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return coach_default_state()
+        }
+        std.Malformed { .. } => {
+            return coach_default_state()
+        }
+    }
+    coach_parse_state(text)
+}
+
+/// Returns `(rating, rd)` for a scenario pillar index (`0..3`).
+pub fn coach_pillar_rating(st: CoachState, idx: i32) -> (f64, f64) {
+    let rating: f64 = st.rating_static
+    let rd: f64 = st.rd_static
+    if idx == SCENARIO_SMOOTH {
+        rating = st.rating_smooth
+        rd = st.rd_smooth
+    } else if idx == SCENARIO_REACTIVE {
+        rating = st.rating_reactive
+        rd = st.rd_reactive
+    } else if idx == SCENARIO_SWITCH {
+        rating = st.rating_switching
+        rd = st.rd_switching
+    }
+    (rating, rd)
+}
+
+/// Returns an agnostic rank label gated on rating deviation (`rd > 200.0` => `"CALIBRATING"`).
+pub fn coach_rank_label(rating: f64, rd: f64) -> str {
+    if !std.f64.is_finite(rating) || !std.f64.is_finite(rd) || rd > 200.0 {
+        return "CALIBRATING"
+    }
+    if rating < 1100.0 {
+        "BRONZE"
+    } else if rating < 1300.0 {
+        "SILVER"
+    } else if rating < 1500.0 {
+        "GOLD"
+    } else if rating < 1700.0 {
+        "PLATINUM"
+    } else if rating < 1900.0 {
+        "DIAMOND"
+    } else if rating < 2100.0 {
+        "MASTER"
+    } else {
+        "APEX"
+    }
+}
+
+/// Returns `true` when all cold-start calibration scenarios have been completed.
+pub fn coach_cold_start_ready(st: CoachState) -> bool {
+    st.cold_start_total > 0 && st.cold_start_done >= st.cold_start_total
+}

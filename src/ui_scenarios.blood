@@ -31,6 +31,10 @@ pub fn draw_tab3_scenarios(cfg: AppConfig, p: UiRect) needs { AdHost } {
         let dtw = d_lbl.len().to_f64() * 8.0 * 1.25
         host_draw_str((dr.x + (dr.w - dtw) * 0.5).to_f32(), (dr.y + 8.0).to_f32(), 1.25, if active_d { 0.98 } else { 0.80 }, if active_d { 0.99 } else { 0.86 }, 1.0, 1.0, d_lbl)
     }
+    let cb = menu_coach_btn_rect(p)
+    AdHost.draw_rect(cb.x.to_f32(), cb.y.to_f32(), cb.w.to_f32(), cb.h.to_f32(), ar_u * 0.28, ag_u * 0.28, ab_u * 0.28, 0.96)
+    AdHost.draw_rect_border(cb.x.to_f32(), cb.y.to_f32(), cb.w.to_f32(), cb.h.to_f32(), 1.4, ar_u, ag_u, ab_u, 0.96)
+    host_draw_str((cb.x + 28.0).to_f32(), (cb.y + 9.0).to_f32(), 1.0, 0.98, 0.99, 1.0, 1.0, "COACH PANEL")
     host_draw_str((p.x + 632.0).to_f32(), (p.y + 118.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "F3: CYCLE MAP")
     for i in 0..4 {
         let idx = i.to_i32()
@@ -120,7 +124,7 @@ pub fn draw_round_summary(
     sh: f64
 ) needs { AdHost } {
     let rw: f64 = 496.0
-    let rh: f64 = 268.0
+    let rh: f64 = 304.0
     let rx = (sw - rw) * 0.5
     let ry = (sh - rh) * 0.5
     let acc = ui_accent_rgb(cfg.ui_accent_idx)
@@ -172,6 +176,18 @@ pub fn draw_round_summary(
     host_draw_str((rx + 28.0).to_f32(), (ry + 166.0).to_f32(), 1.25, dr, dg, db, 1.0, "$prev_txt   $avg_txt")
 
     let telem_line = if saved_id > 0 { "Telemetry saved: session #$saved_id (data/sessions/)" } else { "Telemetry: waiting for samples" }
-    host_draw_str((rx + 28.0).to_f32(), (ry + 214.0).to_f32(), 1.0, 0.56, 0.72, 0.82, 1.0, telem_line)
-    host_draw_str((rx + 106.0).to_f32(), (ry + 238.0).to_f32(), 1.25, 0.35, 0.92, 0.68, 1.0, "R/ENTER: RESTART   F3: NEXT MAP")
+    host_draw_str((rx + 28.0).to_f32(), (ry + 212.0).to_f32(), 1.0, 0.56, 0.72, 0.82, 1.0, telem_line)
+    let ar_f = acc.r.to_f32()
+    let ag_f = acc.g.to_f32()
+    let ab_f = acc.b.to_f32()
+    AdHost.draw_rect((rx + 28.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, ar_f * 0.25, ag_f * 0.25, ab_f * 0.25, 0.96)
+    AdHost.draw_rect_border((rx + 28.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, 1.2, ar_f, ag_f, ab_f, 0.95)
+    host_draw_str((rx + 56.0).to_f32(), (ry + 244.0).to_f32(), 1.0, 0.98, 0.99, 1.0, 1.0, "RESULTS+ (P)")
+    AdHost.draw_rect((rx + 180.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, 0.12, 0.20, 0.18, 0.96)
+    AdHost.draw_rect_border((rx + 180.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, 1.2, 0.28, 0.94, 0.64, 0.95)
+    host_draw_str((rx + 228.0).to_f32(), (ry + 244.0).to_f32(), 1.0, 0.94, 1.0, 0.96, 1.0, "GHOST")
+    AdHost.draw_rect((rx + 332.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, 0.18, 0.16, 0.08, 0.96)
+    AdHost.draw_rect_border((rx + 332.0).to_f32(), (ry + 234.0).to_f32(), 136.0, 28.0, 1.2, 1.0, 0.80, 0.28, 0.95)
+    host_draw_str((rx + 380.0).to_f32(), (ry + 244.0).to_f32(), 1.0, 1.0, 0.96, 0.88, 1.0, "COACH")
+    host_draw_str((rx + 106.0).to_f32(), (ry + 274.0).to_f32(), 1.25, 0.35, 0.92, 0.68, 1.0, "R/ENTER: RESTART   F3: NEXT MAP")
 }

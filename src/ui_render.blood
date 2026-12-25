@@ -267,12 +267,12 @@ fn draw_tab0(m: MenuState, cfg: AppConfig, acc: Rgb, p: UiRect, sw: f64, sh: f64
     let keep_lbl = if m.keep_cm360 { "KEEP cm/360 ON SWITCH: ON" } else { "KEEP cm/360 ON SWITCH: OFF" }
     draw_button(p.x + 24.0, p.y + 428.0, 330.0, 28.0, keep_lbl, m.keep_cm360, false, false, acc)
     if cfg.game_idx == 5 {
-        draw_label(p.x + 386.0, p.y + 436.0, "R6 MULT: ${format_fixed(cfg.r6_mult, 4)}", 0.78, 0.86, 0.96)
-        draw_button(p.x + 590.0, p.y + 428.0, 68.0, 28.0, "-0.002", false, false, false, acc)
-        draw_button(p.x + 664.0, p.y + 428.0, 68.0, 28.0, "+0.002", false, false, false, acc)
-    } else {
-        host_draw_str((p.x + 374.0).to_f32(), (p.y + 438.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "cm/360 = 914.4 / (DPI * sens * yaw)")
+        draw_label(p.x + 368.0, p.y + 436.0, "R6:${format_fixed(cfg.r6_mult, 4)}", 0.78, 0.86, 0.96)
+        draw_button(p.x + 458.0, p.y + 428.0, 48.0, 28.0, "-", false, false, false, acc)
+        draw_button(p.x + 510.0, p.y + 428.0, 48.0, 28.0, "+", false, false, false, acc)
     }
+    let stb = menu_sens_tools_btn_rect(p)
+    draw_button(stb.x, stb.y, stb.w, stb.h, "SENS TOOLS", false, false, false, acc)
 }
 
 fn draw_tab1(cfg: AppConfig, acc: Rgb, p: UiRect) needs { AdHost } {
@@ -518,9 +518,10 @@ fn draw_tab2(m: MenuState, cfg: AppConfig, acc: Rgb, perf: AdPerfStats, p: UiRec
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true, acc)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64) needs { AdHost } {
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, hist_rows: [SessionRecord], hist: HistoryStats, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
     draw_hud(cfg, scen, dyn_scen, rk, hist, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
     if !m.open {
+        draw_active_overlay(m.overlay_mode, cfg, ex, sw, sh)
         return
     }
     let acc = ui_accent_rgb(cfg.ui_accent_idx)
@@ -581,4 +582,5 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_sc
     }
     draw_button(rs.x, rs.y, rs.w, rs.h, "RESTART (R)", false, false, false, acc)
     draw_button(rm.x, rm.y, rm.w, rm.h, "RESUME (ESC)", false, true, false, acc)
+    draw_active_overlay(m.overlay_mode, cfg, ex, sw, sh)
 }

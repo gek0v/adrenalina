@@ -1,0 +1,477 @@
+namespace adrenalina
+
+// Phase 6: In-game RESULTS+ accumulator.
+// Pre-allocates fixed buffers for zero heap churn during active rounds.
+
+pub const RP_OCTANT_COUNT: u64 = 8
+pub const RP_BAND_COUNT: u64 = 3
+pub const RP_CELL_COUNT: u64 = 24
+pub const RP_MAX_TRIALS: u64 = 256
+pub const RP_HEATMAP_SIDE: u64 = 5
+pub const RP_HEATMAP_BINS: u64 = 25
+
+/// Aggregated shot metrics for one `(octant, distance_band)` cell.
+@derive(Copy)
+pub struct RpCell {
+    pub count: i32
+    pub hits: i32
+    pub sum_rt_ms: f64
+    pub sum_over_deg: f64
+    pub sum_click_spd: f64
+    pub sum_sparc: f64
+}
+
+/// Compact record of a single discrete shot trial (capped at `RP_MAX_TRIALS`).
+@derive(Copy)
+pub struct RpTrial {
+    pub t_ms: f64
+    pub rt_ms: f64
+    pub dist_deg: f64
+    pub over_deg: f64
+    pub click_spd_deg_s: f64
+    pub octant: i32
+    pub band: i32
+    pub hit: i32
+    pub streak: i32
+}
+
+/// Per-round diagnostic accumulator for clicking, switching, and tracking scenarios.
+pub struct ResultsPlus {
+    pub cells: Vec<RpCell>
+    pub trials: Vec<RpTrial>
+    pub heatmap: Vec<i32>
+    pub cur_streak: i32
+    pub max_streak: i32
+    pub click_spd_sum: f64
+    pub click_spd_count: i32
+    pub edge_samples: i32
+    pub center_samples: i32
+    pub on_target_samples: i32
+    pub exit_trailing: i32
+    pub exit_leading: i32
+    pub context_key: str
+    pub last_err_deg: f64
+    pub was_on_target: bool
+    pub sum_rt_ms: f64
+    pub sum_mt_ms: f64
+    pub rt_count: i32
+    pub total_damage: f64
+    pub active_ms: f64
+}
+
+priv fn rp_clean_f64(x: f64) -> f64 {
+    if std.f64.is_finite(x) { x } else { 0.0 }
+}
+
+priv fn rp_clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+priv fn rp_zero_cell() -> RpCell {
+    RpCell { count: 0, hits: 0, sum_rt_ms: 0.0, sum_over_deg: 0.0, sum_click_spd: 0.0, sum_sparc: 0.0 }
+}
+
+/// Maps a signed angular error (deg) into a 5-bin index (`0..4`).
+/// `0 <= -1.5`, `1 = (-1.5, -0.5]`, `2 = (-0.5, 0.5)`, `3 = [0.5, 1.5)`, `4 >= 1.5`.
+priv fn rp_err_bin(err_deg: f64) -> i32 {
+    let e = rp_clean_f64(err_deg)
+    if e <= -1.5 { 0 } else if e <= -0.5 { 1 } else if e < 0.5 { 2 } else if e < 1.5 { 3 } else { 4 }
+}
+
+/// Allocates a fresh `ResultsPlus` accumulator with pre-sized buffers.
+pub fn rp_new() -> ResultsPlus {
+    let cells = Vec.with_capacity<RpCell>(RP_CELL_COUNT)
+    let zero = rp_zero_cell()
+    let ci: u64 = 0
+    while ci < RP_CELL_COUNT {
+        cells.push(zero)
+        ci += 1
+    }
+    let heatmap = Vec.with_capacity<i32>(RP_HEATMAP_BINS)
+    let hi: u64 = 0
+    while hi < RP_HEATMAP_BINS {
+        heatmap.push(0)
+        hi += 1
+    }
+    let trials = Vec.with_capacity<RpTrial>(RP_MAX_TRIALS)
+    ResultsPlus {
+        cells: move cells,
+        trials: move trials,
+        heatmap: move heatmap,
+        cur_streak: 0,
+        max_streak: 0,
+        click_spd_sum: 0.0,
+        click_spd_count: 0,
+        edge_samples: 0,
+        center_samples: 0,
+        on_target_samples: 0,
+        exit_trailing: 0,
+        exit_leading: 0,
+        context_key: "",
+        last_err_deg: 0.0,
+        was_on_target: false,
+        sum_rt_ms: 0.0,
+        sum_mt_ms: 0.0,
+        rt_count: 0,
+        total_damage: 0.0,
+        active_ms: 0.0,
+    }
+}
+
+/// Resets all counters, cells, heatmap bins, and trials in place without reallocating steady buffers.
+pub fn rp_reset(mut rp: ResultsPlus, context_key: str) {
+    let zero = rp_zero_cell()
+    let cell_len = rp.cells.len()
+    if cell_len != RP_CELL_COUNT {
+        rp.cells.clear()
+        let ck: u64 = 0
+        while ck < RP_CELL_COUNT {
+            rp.cells.push(zero)
+            ck += 1
+        }
+    } else {
+        let ci: u64 = 0
+        while ci < cell_len {
+            rp.cells[ci] = zero
+            ci += 1
+        }
+    }
+    let hm_len = rp.heatmap.len()
+    if hm_len != RP_HEATMAP_BINS {
+        rp.heatmap.clear()
+        let hk: u64 = 0
+        while hk < RP_HEATMAP_BINS {
+            rp.heatmap.push(0)
+            hk += 1
+        }
+    } else {
+        let hi: u64 = 0
+        while hi < hm_len {
+            rp.heatmap[hi] = 0
+            hi += 1
+        }
+    }
+    rp.trials.clear()
+    rp.cur_streak = 0
+    rp.max_streak = 0
+    rp.click_spd_sum = 0.0
+    rp.click_spd_count = 0
+    rp.edge_samples = 0
+    rp.center_samples = 0
+    rp.on_target_samples = 0
+    rp.exit_trailing = 0
+    rp.exit_leading = 0
+    rp.context_key = context_key.clone()
+    rp.last_err_deg = 0.0
+    rp.was_on_target = false
+    rp.sum_rt_ms = 0.0
+    rp.sum_mt_ms = 0.0
+    rp.rt_count = 0
+    rp.total_damage = 0.0
+    rp.active_ms = 0.0
+}
+
+/// Builds a canonical context key binding stats to map, sensitivity, DPI, and vertical FOV.
+pub fn rp_make_context_key(map_slug: str, cm360: f64, dpi: f64, vfov: f64) -> str {
+    let cm = format_fixed(rp_clean_f64(cm360), 1)
+    let dp = format_fixed(rp_clean_f64(dpi), 0)
+    let vf = format_fixed(rp_clean_f64(vfov), 1)
+    "${map_slug}|cm=${cm}|dpi=${dp}|vfov=${vf}"
+}
+
+/// Classifies a `(dyaw, dpitch)` flick direction into 8 octants centered on cardinal/diagonal axes:
+/// `0=E, 1=NE, 2=N, 3=NW, 4=W, 5=SW, 6=S, 7=SE`.
+pub fn rp_octant_from_delta(dyaw: f64, dpitch: f64) -> i32 {
+    let dy = rp_clean_f64(dyaw)
+    let dp = rp_clean_f64(dpitch)
+    let deg = rad_to_deg(std.f64.atan2(dp, dy))
+    let shifted = deg + 22.5
+    if shifted < 0.0 {
+        shifted += 360.0
+    } else if shifted >= 360.0 {
+        shifted -= 360.0
+    }
+    let idx = std.f64.floor(shifted / 45.0).to_i32()
+    rp_clamp_i32(idx, 0, 7)
+}
+
+/// Human-readable label for octant index `0..7`.
+pub fn rp_octant_name(idx: i32) -> str {
+    match rp_clamp_i32(idx, 0, 7) {
+        0 => "E"
+        1 => "NE"
+        2 => "N"
+        3 => "NW"
+        4 => "W"
+        5 => "SW"
+        6 => "S"
+        _ => "SE"
+    }
+}
+
+/// Classifies flick angular distance into 3 bands: `0=micro (<5 deg)`, `1=med (5..=15 deg)`, `2=long (>15 deg)`.
+pub fn rp_band_from_dist(dist_deg: f64) -> i32 {
+    let d = std.f64.abs(rp_clean_f64(dist_deg))
+    if d < 5.0 { 0 } else if d <= 15.0 { 1 } else { 2 }
+}
+
+/// Human-readable label for distance band index `0..2`.
+pub fn rp_band_name(idx: i32) -> str {
+    match rp_clamp_i32(idx, 0, 2) {
+        0 => "MICRO"
+        1 => "MED"
+        _ => "LONG"
+    }
+}
+
+/// Records a discrete shot or target-switch event into cells, heatmap, streak, and trial ring.
+pub fn rp_record_shot(mut rp: ResultsPlus, t_ms: f64, dyaw: f64, dpitch: f64, rt_ms: f64, over_deg: f64, along_err_deg: f64, cross_err_deg: f64, click_spd_deg_s: f64, sparc: f64, hit: bool) {
+    let t_c = rp_clean_f64(t_ms)
+    let dy = rp_clean_f64(dyaw)
+    let dp = rp_clean_f64(dpitch)
+    let rt_c = rp_clean_f64(rt_ms)
+    let over_c = rp_clean_f64(over_deg)
+    let along_c = rp_clean_f64(along_err_deg)
+    let cross_c = rp_clean_f64(cross_err_deg)
+    let spd_raw = rp_clean_f64(click_spd_deg_s)
+    let spd_c = if spd_raw >= 0.0 { spd_raw } else { 0.0 }
+    let sparc_c = rp_clean_f64(sparc)
+    let dist_deg = std.f64.hypot(dy, dp)
+    let oct = rp_octant_from_delta(dy, dp)
+    let band = rp_band_from_dist(dist_deg)
+    let hit_i: i32 = if hit { 1 } else { 0 }
+
+    let cell_idx = (oct * 3 + band).to_u64()
+    if cell_idx < rp.cells.len() {
+        let c = rp.cells[cell_idx]
+        rp.cells[cell_idx] = RpCell {
+            count: c.count + 1,
+            hits: c.hits + hit_i,
+            sum_rt_ms: c.sum_rt_ms + rt_c,
+            sum_over_deg: c.sum_over_deg + over_c,
+            sum_click_spd: c.sum_click_spd + spd_c,
+            sum_sparc: c.sum_sparc + sparc_c,
+        }
+    }
+
+    if hit {
+        rp.cur_streak += 1
+        if rp.cur_streak > rp.max_streak {
+            rp.max_streak = rp.cur_streak
+        }
+    } else {
+        rp.cur_streak = 0
+    }
+
+    if spd_raw >= 0.0 {
+        rp.click_spd_sum += spd_c
+        rp.click_spd_count += 1
+    }
+    if rt_c > 0.0 {
+        rp.sum_rt_ms += rt_c
+        rp.rt_count += 1
+    }
+
+    let a_bin = rp_err_bin(along_c)
+    let c_bin = rp_err_bin(cross_c)
+    let hm_idx = (a_bin * 5 + c_bin).to_u64()
+    if hm_idx < rp.heatmap.len() {
+        let prev = rp.heatmap[hm_idx]
+        rp.heatmap[hm_idx] = prev + 1
+    }
+
+    if rp.trials.len() < RP_MAX_TRIALS {
+        rp.trials.push(RpTrial {
+            t_ms: t_c,
+            rt_ms: rt_c,
+            dist_deg: dist_deg,
+            over_deg: over_c,
+            click_spd_deg_s: spd_c,
+            octant: oct,
+            band: band,
+            hit: hit_i,
+            streak: rp.cur_streak,
+        })
+    }
+}
+
+/// Records one tracking tick for edge-vs-center adherence, trailing/leading exits, and effective DPS.
+pub fn rp_record_tracking_tick(mut rp: ResultsPlus, on_target: bool, err_deg: f64, target_radius_deg: f64, lag_deg: f64, dt_ms: f64, dps_dealt: f64) {
+    let err_c = std.f64.abs(rp_clean_f64(err_deg))
+    let rad_c = rp_clean_f64(target_radius_deg)
+    let lag_c = rp_clean_f64(lag_deg)
+    let dt_raw = rp_clean_f64(dt_ms)
+    let dt_c = if dt_raw > 0.0 { dt_raw } else { 0.0 }
+    let dps_raw = rp_clean_f64(dps_dealt)
+    let dps_c = if dps_raw > 0.0 { dps_raw } else { 0.0 }
+
+    rp.active_ms += dt_c
+    if on_target {
+        rp.on_target_samples += 1
+        rp.total_damage += dps_c * (dt_c / 1000.0)
+        if rad_c > 0.0001 && err_c >= rad_c * 0.65 {
+            rp.edge_samples += 1
+        } else {
+            rp.center_samples += 1
+        }
+    } else if rp.was_on_target {
+        if lag_c >= 0.0 {
+            rp.exit_trailing += 1
+        } else {
+            rp.exit_leading += 1
+        }
+    }
+    rp.last_err_deg = err_c
+    rp.was_on_target = on_target
+}
+
+/// Percentage of on-target tracking samples spent near the outer edge (`>= 65%` radius).
+pub fn rp_edge_ratio_pct(rp: ResultsPlus) -> f64 {
+    let total = rp.edge_samples + rp.center_samples
+    if total <= 0 {
+        return 0.0
+    }
+    (rp.edge_samples.to_f64() / total.to_f64()) * 100.0
+}
+
+/// Mean cursor speed at click instant (deg/s).
+pub fn rp_mean_click_speed(rp: ResultsPlus) -> f64 {
+    if rp.click_spd_count <= 0 {
+        return 0.0
+    }
+    rp.click_spd_sum / rp.click_spd_count.to_f64()
+}
+
+/// Effective DPS achieved over accumulated active tracking duration.
+pub fn rp_effective_dps(rp: ResultsPlus) -> f64 {
+    if rp.active_ms <= 0.0 {
+        return 0.0
+    }
+    rp.total_damage / (rp.active_ms / 1000.0)
+}
+
+/// Estimates the largest recoverable KPM gain (%) and its dominant bottleneck label.
+pub fn rp_projected_kpm_gain(rp: ResultsPlus) -> (f64, str) {
+    let total_shots: i32 = 0
+    let total_hits: i32 = 0
+    let sum_over: f64 = 0.0
+    let ci: u64 = 0
+    let clen = rp.cells.len()
+    while ci < clen {
+        let c = rp.cells[ci]
+        total_shots += c.count
+        total_hits += c.hits
+        sum_over += c.sum_over_deg
+        ci += 1
+    }
+
+    let abs_over_sum: f64 = 0.0
+    let ti: u64 = 0
+    let tlen = rp.trials.len()
+    while ti < tlen {
+        abs_over_sum += std.f64.abs(rp.trials[ti].over_deg)
+        ti += 1
+    }
+
+    if total_shots <= 0 && rp.on_target_samples < 10 {
+        return (0.0, "BALANCED")
+    }
+
+    let best_gain: f64 = 0.0
+    let best_label: str = "BALANCED"
+
+    if total_shots > 0 {
+        let shots_f = total_shots.to_f64()
+        let miss_rate = (total_shots - total_hits).to_f64() / shots_f
+        let miss_gain = miss_rate * 35.0
+        if miss_gain > best_gain {
+            best_gain = miss_gain
+            best_label = "MISS_CONFIRM"
+        }
+
+        let mean_abs_over = if tlen > 0 {
+            abs_over_sum / tlen.to_f64()
+        } else {
+            std.f64.abs(sum_over) / shots_f
+        }
+        let over_gain = mean_abs_over * 8.0
+        if over_gain > best_gain {
+            let mean_signed = sum_over / shots_f
+            best_gain = over_gain
+            best_label = if mean_signed < -0.25 { "UNDERSHOOT" } else { "OVERSHOOT" }
+        }
+    }
+
+    if rp.click_spd_count > 0 {
+        let mean_spd = rp_mean_click_speed(rp)
+        if mean_spd > 40.0 {
+            let mom_gain = (mean_spd - 40.0) / 10.0
+            if mom_gain > best_gain {
+                best_gain = mom_gain
+                best_label = "CLICK_MOMENTUM"
+            }
+        }
+    }
+
+    if rp.rt_count > 0 {
+        let mean_rt = rp.sum_rt_ms / rp.rt_count.to_f64()
+        if mean_rt > 220.0 {
+            let rt_gain = (mean_rt - 220.0) / 18.0
+            if rt_gain > best_gain {
+                best_gain = rt_gain
+                best_label = "SLOW_RT"
+            }
+        }
+    }
+
+    if rp.on_target_samples >= 10 {
+        let edge_pct = rp_edge_ratio_pct(rp)
+        if edge_pct > 25.0 {
+            let edge_gain = (edge_pct - 25.0) * 0.25
+            if edge_gain > best_gain {
+                best_gain = edge_gain
+                best_label = "EDGE_TRACK"
+            }
+        }
+    }
+
+    let clamped = std.f64.clamp(best_gain, 0.0, 40.0)
+    if clamped < 1.0 {
+        return (0.0, "BALANCED")
+    }
+    (clamped, best_label)
+}
+
+/// Safe lookup for cell `(octant, band)` with index clamping.
+pub fn rp_cell(rp: ResultsPlus, octant: i32, band: i32) -> RpCell {
+    let o = rp_clamp_i32(octant, 0, 7)
+    let b = rp_clamp_i32(band, 0, 2)
+    let idx = (o * 3 + b).to_u64()
+    if idx < rp.cells.len() {
+        return rp.cells[idx]
+    }
+    rp_zero_cell()
+}
+
+/// Formats accumulated shot trials as a CSV string.
+pub fn rp_trials_to_csv(rp: ResultsPlus) -> str {
+    let out = "t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak\n"
+    let i: u64 = 0
+    let n = rp.trials.len()
+    while i < n {
+        let tr = rp.trials[i]
+        out.push("${format_fixed(tr.t_ms, 2)},${format_fixed(tr.rt_ms, 2)},${format_fixed(tr.dist_deg, 3)},${format_fixed(tr.over_deg, 3)},${format_fixed(tr.click_spd_deg_s, 2)},${tr.octant},${tr.band},${tr.hit},${tr.streak}\n")
+        i += 1
+    }
+    out
+}
+
+/// Writes accumulated shot trials to `path` as CSV.
+pub fn rp_export_trials_csv(rp: ResultsPlus, path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, rp_trials_to_csv(rp))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

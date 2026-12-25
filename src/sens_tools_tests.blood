@@ -1,0 +1,128 @@
+namespace adrenalina
+
+priv fn sens_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "dpi calibrator start add finish and drift reporting" {
+    let cal = dpi_calib_new()
+    assert !cal.active
+    assert !cal.has_result
+
+    // Ignored when inactive
+    dpi_calib_add_dx(mut cal, 500)
+    assert cal.accum_counts == 0
+
+    // Short swipe rejected
+    dpi_calib_start(mut cal, 10.0)
+    assert cal.active
+    dpi_calib_add_dx(mut cal, 40)
+    let short_res = dpi_calib_finish(mut cal, 800.0)
+    assert short_res == 0.0
+    assert !cal.active
+    assert !cal.has_result
+
+    // Valid swipe: 1600 + abs(-1550) = 3150 counts over 10 cm ~= 800.1 DPI
+    dpi_calib_start(mut cal, 10.0)
+    dpi_calib_add_dx(mut cal, 1600)
+    dpi_calib_add_dx(mut cal, -1550)
+    assert cal.accum_counts == 3150
+    let dpi = dpi_calib_finish(mut cal, 800.0)
+    assert cal.has_result
+    assert !cal.active
+    assert sens_approx_eq(dpi, calibrate_dpi(3150.0, 10.0), 0.001)
+    assert sens_approx_eq(dpi, 800.1, 0.2)
+    assert cal.status_msg.contains("800.1")
+    assert cal.status_msg.contains("%")
+}
+
+test "dpi calibrator supports 20cm and 30cm presets" {
+    let cal = dpi_calib_new()
+    dpi_calib_start(mut cal, 20.0)
+    dpi_calib_add_dx(mut cal, 6300)
+    let dpi20 = dpi_calib_finish(mut cal, 800.0)
+    assert sens_approx_eq(dpi20, calibrate_dpi(6300.0, 20.0), 0.001)
+
+    dpi_calib_start(mut cal, 30.0)
+    dpi_calib_add_dx(mut cal, 9449)
+    let dpi30 = dpi_calib_finish(mut cal, 800.0)
+    assert sens_approx_eq(dpi30, calibrate_dpi(9449.0, 30.0), 0.001)
+}
+
+test "sensitivity sweep band math and anti-placebo winner selection" {
+    let sw = sweep_new(40.0)
+    assert sens_approx_eq(sweep_band_cm360(sw, 0), 35.2, 0.001)
+    assert sens_approx_eq(sweep_band_cm360(sw, 1), 40.0, 0.001)
+    assert sens_approx_eq(sweep_band_cm360(sw, 2), 44.8, 0.001)
+
+    // Incomplete bands return -1
+    sweep_record(mut sw, 0, 82.0)
+    sweep_record(mut sw, 1, 88.0)
+    let (inc_band, _inc_msg) = sweep_best_band(sw)
+    assert inc_band == -1
+
+    // Single run per band warns low confidence
+    sweep_record(mut sw, 2, 95.0)
+    let (win1, msg1) = sweep_best_band(sw)
+    assert win1 == 2
+    assert msg1.contains("LOW CONF")
+
+    // Multiple runs per band with clear margin declares WINNER
+    sweep_record(mut sw, 0, 84.0)
+    sweep_record(mut sw, 1, 87.0)
+    sweep_record(mut sw, 2, 96.0)
+    assert sens_approx_eq(sweep_band_mean(sw, 0), 83.0, 0.001)
+    assert sens_approx_eq(sweep_band_mean(sw, 1), 87.5, 0.001)
+    assert sens_approx_eq(sweep_band_mean(sw, 2), 95.5, 0.001)
+    let (win2, msg2) = sweep_best_band(sw)
+    assert win2 == 2
+    assert msg2.contains("WINNER")
+}
+
+test "temp training sensitivity applies offset and auto-reverts" {
+    let ts = train_sens_new()
+    assert !ts.enabled
+    assert sens_approx_eq(train_sens_effective_cm360(ts, 40.0), 40.0, 0.001)
+
+    // Mode 1: FINE +10% (anti-overshoot) => 0.90x cm/360
+    train_sens_activate(mut ts, 1, 2, 40.0)
+    assert ts.enabled
+    assert ts.rounds_left == 2
+    assert sens_approx_eq(train_sens_effective_cm360(ts, 40.0), 36.0, 0.001)
+
+    let rev1 = train_sens_on_round_done(mut ts)
+    assert !rev1
+    assert ts.enabled
+    assert ts.rounds_left == 1
+
+    let rev2 = train_sens_on_round_done(mut ts)
+    assert rev2
+    assert !ts.enabled
+    assert ts.mode == 0
+    assert sens_approx_eq(train_sens_effective_cm360(ts, 40.0), 40.0, 0.001)
+
+    // Mode 2: DECISIVE -10% (anti-undershoot) => 1.11x cm/360
+    train_sens_activate(mut ts, 2, 1, 50.0)
+    assert sens_approx_eq(train_sens_effective_cm360(ts, 50.0), 55.5, 0.001)
+    let rev3 = train_sens_on_round_done(mut ts)
+    assert rev3
+    assert !ts.enabled
+}
+
+test "ads_sens_preview reuses mdm_multiplier and accel labels match spec" {
+    let (m_same, cm_same) = ads_sens_preview(40.0, 70.53, 70.53, 0.0)
+    assert sens_approx_eq(m_same, 1.0, 0.0001)
+    assert sens_approx_eq(cm_same, 40.0, 0.001)
+
+    let (m_zoom, cm_zoom) = ads_sens_preview(40.0, 70.53, 35.0, 0.0)
+    let expected_m = mdm_multiplier(70.53, 35.0, 0.0)
+    assert sens_approx_eq(m_zoom, expected_m, 0.0001)
+    assert sens_approx_eq(cm_zoom, 40.0 / expected_m, 0.001)
+    assert cm_zoom > 40.0
+
+    assert accel_curve_label(0) == "FLAT (NONE)"
+    assert accel_curve_label(1) == "LINEAR (SOFT)"
+    assert accel_curve_label(2) == "NATURAL"
+    assert accel_curve_label(3) == "MOTIV"
+    assert accel_curve_label(99) == "FLAT (NONE)"
+}

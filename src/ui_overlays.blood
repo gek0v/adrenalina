@@ -1,0 +1,494 @@
+namespace adrenalina
+
+// Overlay modal modes (Phases 6-9)
+pub const OVERLAY_NONE: i32 = 0
+pub const OVERLAY_RESULTS_PLUS: i32 = 1
+pub const OVERLAY_COACH: i32 = 2
+pub const OVERLAY_SENS_TOOLS: i32 = 3
+pub const OVERLAY_GHOST: i32 = 4
+
+// Action codes emitted by overlay buttons
+pub const OACT_NONE: i32 = 0
+pub const OACT_CLOSE: i32 = 1
+pub const OACT_EXPORT_CSV: i32 = 2
+pub const OACT_OPEN_GHOST: i32 = 3
+pub const OACT_PLAY_COACH_DRILL: i32 = 4
+pub const OACT_RELOAD_COACH: i32 = 5
+pub const OACT_CALIB_TOGGLE: i32 = 6
+pub const OACT_CALIB_APPLY: i32 = 7
+pub const OACT_CALIB_CM: i32 = 8
+pub const OACT_MDM_TOGGLE: i32 = 9
+pub const OACT_ZOOM_CYCLE: i32 = 10
+pub const OACT_TRAIN_MODE: i32 = 11
+pub const OACT_GHOST_PLAY: i32 = 12
+pub const OACT_GHOST_SPEED: i32 = 13
+
+pub struct OverlayExtras {
+    pub rp: ResultsPlus
+    pub ghost: GhostReplay
+    pub coach: CoachState
+    pub dpi_calib: DpiCalibState
+    pub sweep: SensSweepState
+    pub train_sens: TrainSensState
+    pub mdm_coeff: f64
+    pub mdm_zoom_idx: i32
+    pub toast_msg: str
+    pub toast_ms: f64
+    pub round_elapsed_ms: f64
+    pub shot_start_ms: f64
+    pub last_shot_yaw: f64
+    pub last_shot_pitch: f64
+    pub prev_cam_yaw: f64
+    pub prev_cam_pitch: f64
+    pub prev_cam_ns: u64
+    pub last_cam_speed_deg_s: f64
+}
+
+pub fn extras_new(cfg: AppConfig, now_ns: u64) -> OverlayExtras {
+    let base_cm = config_cm_per_360(cfg)
+    OverlayExtras {
+        rp: rp_new(),
+        ghost: ghost_new(),
+        coach: coach_default_state(),
+        dpi_calib: dpi_calib_new(),
+        sweep: sweep_new(base_cm),
+        train_sens: train_sens_new(),
+        mdm_coeff: 0.0,
+        mdm_zoom_idx: 0,
+        toast_msg: "",
+        toast_ms: 0.0,
+        round_elapsed_ms: 0.0,
+        shot_start_ms: 0.0,
+        last_shot_yaw: 0.0,
+        last_shot_pitch: 0.0,
+        prev_cam_yaw: 0.0,
+        prev_cam_pitch: 0.0,
+        prev_cam_ns: now_ns,
+        last_cam_speed_deg_s: 0.0,
+    }
+}
+
+pub fn extras_load_assets(mut ex: OverlayExtras, scenario_idx: i32) needs { std.sys.Fs } {
+    ex.coach = coach_load_state("data/sessions/coach_state.txt")
+    let gpath = "data/sessions/ghost_pb_$scenario_idx.csv"
+    let ok = ghost_load_pb(mut ex.ghost, scenario_idx, gpath)
+    if !ok {
+        let _ok2 = ghost_load_pb(mut ex.ghost, scenario_idx, "data/sessions/ghost_pb.csv")
+    }
+}
+
+pub fn extras_reset_round(mut ex: OverlayExtras, cfg: AppConfig, aspect: f64, now_ns: u64) {
+    let key = rp_make_context_key(scenario_slug(cfg.scenario_idx), config_cm_per_360(cfg), cfg.dpi, config_vfov_deg(cfg, aspect))
+    rp_reset(mut ex.rp, key)
+    ghost_reset_current(mut ex.ghost)
+    ex.round_elapsed_ms = 0.0
+    ex.shot_start_ms = 0.0
+    ex.last_shot_yaw = 0.0
+    ex.last_shot_pitch = 0.0
+    ex.prev_cam_yaw = 0.0
+    ex.prev_cam_pitch = 0.0
+    ex.prev_cam_ns = now_ns
+    ex.last_cam_speed_deg_s = 0.0
+}
+
+pub fn extras_tick(mut ex: OverlayExtras, dt_ms: f64) {
+    if ex.toast_ms > 0.0 {
+        let nxt = ex.toast_ms - dt_ms
+        ex.toast_ms = if nxt > 0.0 { nxt } else { 0.0 }
+    }
+    ghost_tick(mut ex.ghost, dt_ms)
+}
+
+pub fn extras_update_cam_speed(mut ex: OverlayExtras, yaw: f64, pitch: f64, t_ns: u64) {
+    if t_ns > ex.prev_cam_ns {
+        let dt_ns = t_ns - ex.prev_cam_ns
+        if dt_ns >= 50000 {
+            let dt_s = dt_ns.to_f64() / 1000000000.0
+            let dy = yaw - ex.prev_cam_yaw
+            let dp = pitch - ex.prev_cam_pitch
+            ex.last_cam_speed_deg_s = std.f64.sqrt(dy * dy + dp * dp) / dt_s
+            ex.prev_cam_yaw = yaw
+            ex.prev_cam_pitch = pitch
+            ex.prev_cam_ns = t_ns
+        }
+    }
+}
+
+pub fn overlay_panel_rect(sw: f64, sh: f64) -> UiRect {
+    let w: f64 = 760.0
+    let h: f64 = 540.0
+    UiRect {
+        x: std.f64.max(12.0, (sw - w) * 0.5),
+        y: std.f64.max(12.0, (sh - h) * 0.5),
+        w: w,
+        h: h,
+    }
+}
+
+pub fn zoom_vfov_from_idx(idx: i32) -> f64 {
+    match idx {
+        0 => 32.0
+        1 => 20.0
+        _ => 12.0
+    }
+}
+
+pub fn zoom_label_from_idx(idx: i32) -> str {
+    match idx {
+        0 => "2.5x ADS"
+        1 => "4.0x SCOPE"
+        _ => "6.0x SNIPER"
+    }
+}
+
+priv fn ov_btn(x: f64, y: f64, w: f64, h: f64, label: str, active: bool, acc: Rgb) needs { AdHost } {
+    let ar = acc.r.to_f32()
+    let ag = acc.g.to_f32()
+    let ab = acc.b.to_f32()
+    let br: f32 = if active { ar * 0.36 } else { 0.12 }
+    let bg: f32 = if active { ag * 0.36 } else { 0.14 }
+    let bb: f32 = if active { ab * 0.36 } else { 0.19 }
+    let er: f32 = if active { ar } else { 0.28 }
+    let eg: f32 = if active { ag } else { 0.34 }
+    let eb: f32 = if active { ab } else { 0.44 }
+    AdHost.draw_rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), br, bg, bb, 0.96)
+    AdHost.draw_rect_border(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), if active { 1.6 } else { 1.0 }, er, eg, eb, 0.96)
+    let tw = label.len().to_f64() * 8.0 * 1.0
+    host_draw_str((x + (w - tw) * 0.5).to_f32(), (y + (h - 8.0) * 0.5).to_f32(), 1.0, 0.96, 0.98, 1.0, 1.0, label)
+}
+
+priv fn ov_shell(p: UiRect, title: str, subtitle: str, acc: Rgb) needs { AdHost } {
+    let ar = acc.r.to_f32()
+    let ag = acc.g.to_f32()
+    let ab = acc.b.to_f32()
+    AdHost.draw_rect(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 0.06, 0.08, 0.11, 0.97)
+    AdHost.draw_rect_border(p.x.to_f32(), p.y.to_f32(), p.w.to_f32(), p.h.to_f32(), 2.0, ar, ag, ab, 0.98)
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 18.0).to_f32(), 1.75, ar, ag, ab, 1.0, title)
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 42.0).to_f32(), 1.0, 0.64, 0.74, 0.86, 1.0, subtitle)
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 58.0).to_f32(), (p.w - 44.0).to_f32(), 1.0, 0.22, 0.30, 0.40, 1.0)
+    ov_btn(p.x + p.w - 110.0, p.y + 18.0, 88.0, 28.0, "CLOSE", false, acc)
+}
+
+priv fn draw_results_plus_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHost } {
+    ov_shell(p, "RESULTS+  DIAGNOSTICS", "CTX: ${ex.rp.context_key}", acc)
+    let gx = p.x + 22.0
+    let gy = p.y + 82.0
+    host_draw_str(gx.to_f32(), (gy - 14.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, "8 OCTANTS x 3 DISTANCES (COUNT / ACC%)")
+    host_draw_str((gx + 54.0).to_f32(), gy.to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "${rp_band_name(0)} <5      ${rp_band_name(1)} 5-15      ${rp_band_name(2)} >15")
+    for oi in 0..8 {
+        let o = oi.to_i32()
+        let ry = gy + 16.0 + oi.to_f64() * 28.0
+        host_draw_str(gx.to_f32(), (ry + 7.0).to_f32(), 1.0, 0.86, 0.92, 1.0, 1.0, rp_octant_name(o))
+        for bi in 0..3 {
+            let b = bi.to_i32()
+            let cell = rp_cell(ex.rp, o, b)
+            let cx = gx + 36.0 + bi.to_f64() * 116.0
+            let acc_pct = if cell.count > 0 { (cell.hits.to_f64() / cell.count.to_f64()) * 100.0 } else { 0.0 }
+            let cr: f32 = if cell.count == 0 { 0.10 } else { if acc_pct >= 85.0 { 0.08 } else { if acc_pct >= 65.0 { 0.24 } else { 0.30 } } }
+            let cg: f32 = if cell.count == 0 { 0.12 } else { if acc_pct >= 85.0 { 0.28 } else { if acc_pct >= 65.0 { 0.22 } else { 0.10 } } }
+            let cb: f32 = if cell.count == 0 { 0.16 } else { 0.16 }
+            AdHost.draw_rect(cx.to_f32(), ry.to_f32(), 108.0, 23.0, cr, cg, cb, 0.95)
+            AdHost.draw_rect_border(cx.to_f32(), ry.to_f32(), 108.0, 23.0, 1.0, 0.22, 0.30, 0.40, 0.85)
+            let txt = if cell.count > 0 { "${cell.count}  ${format_fixed(acc_pct, 0)}%" } else { "--" }
+            host_draw_str((cx + 10.0).to_f32(), (ry + 7.0).to_f32(), 1.0, 0.92, 0.96, 1.0, 1.0, txt)
+        }
+    }
+
+    // 5x5 signed error heatmap (along vs cross path)
+    let hx = p.x + 426.0
+    let hy = p.y + 82.0
+    host_draw_str(hx.to_f32(), (hy - 14.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, "2D ERROR HEATMAP (5x5 ALONG/CROSS)")
+    let hmax: i32 = 1
+    for hi in 0..25 {
+        let hv = ex.rp.heatmap[hi]
+        if hv > hmax { hmax = hv }
+    }
+    for row in 0..5 {
+        for col in 0..5 {
+            let v = ex.rp.heatmap[row * 5 + col]
+            let frac = v.to_f64() / hmax.to_f64()
+            let bx = hx + col.to_f64() * 54.0
+            let by = hy + row.to_f64() * 34.0
+            let rr = (0.08 + frac * acc.r * 0.85).to_f32()
+            let gg = (0.10 + frac * acc.g * 0.85).to_f32()
+            let bb = (0.14 + frac * acc.b * 0.85).to_f32()
+            AdHost.draw_rect(bx.to_f32(), by.to_f32(), 48.0, 29.0, rr, gg, bb, 0.96)
+            AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), 48.0, 29.0, 1.0, 0.24, 0.34, 0.44, 0.9)
+            if v > 0 {
+                host_draw_str((bx + 18.0).to_f32(), (by + 10.0).to_f32(), 1.0, 0.98, 0.99, 1.0, 1.0, "$v")
+            }
+        }
+    }
+
+    // Bottom metrics strip
+    let my = p.y + 324.0
+    AdHost.draw_rect((p.x + 22.0).to_f32(), my.to_f32(), (p.w - 44.0).to_f32(), 82.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), my.to_f32(), (p.w - 44.0).to_f32(), 82.0, 1.0, 0.22, 0.32, 0.42, 0.92)
+    let (gain, bneck) = rp_projected_kpm_gain(ex.rp)
+    let clk_spd = rp_mean_click_speed(ex.rp)
+    let edge_pct = rp_edge_ratio_pct(ex.rp)
+    let dps = rp_effective_dps(ex.rp)
+    host_draw_str((p.x + 36.0).to_f32(), (my + 14.0).to_f32(), 1.25, 0.94, 0.98, 1.0, 1.0, "TRIALS: ${ex.rp.trials.len()}   MAX STREAK: ${ex.rp.max_streak}   CLICK SPD: ${format_fixed(clk_spd, 1)} d/s")
+    host_draw_str((p.x + 36.0).to_f32(), (my + 36.0).to_f32(), 1.25, 0.78, 0.88, 0.98, 1.0, "EDGE TRACK: ${format_fixed(edge_pct, 1)}%   EXITS T/L: ${ex.rp.exit_trailing}/${ex.rp.exit_leading}   EFF DPS: ${format_fixed(dps, 1)}")
+    host_draw_str((p.x + 36.0).to_f32(), (my + 58.0).to_f32(), 1.25, 1.0, 0.84, 0.34, 1.0, "PACE CEILING: +${format_fixed(gain, 1)}% KPM  BOTTLENECK: $bneck")
+
+    ov_btn(p.x + 22.0, p.y + 426.0, 168.0, 34.0, "EXPORT TRIALS CSV", false, acc)
+    ov_btn(p.x + 204.0, p.y + 426.0, 152.0, 34.0, "OPEN GHOST REPLAY", false, acc)
+    if ex.toast_ms > 0.0 {
+        host_draw_str((p.x + 372.0).to_f32(), (p.y + 439.0).to_f32(), 1.0, 0.38, 0.96, 0.65, 1.0, ex.toast_msg)
+    }
+}
+
+priv fn wrap_two_lines(text: str, max_chars: u64) -> (str, str) {
+    let trimmed = text.trim()
+    if trimmed.len() <= max_chars {
+        return (trimmed.clone(), "")
+    }
+    let split_at: u64 = max_chars
+    let i: u64 = max_chars
+    while i > 0 {
+        if trimmed.byte(i) == 32 {
+            split_at = i
+            break
+        }
+        i -= 1
+    }
+    let l1 = trimmed[0..split_at].trim()
+    let l2 = trimmed[split_at..trimmed.len()].trim()
+    (l1, l2)
+}
+
+priv fn draw_coach_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHost } {
+    let st = ex.coach
+    let sub = if st.loaded { "Loaded from data/sessions/coach_state.txt" } else { "Run python scripts/run_ml_suite.py to refresh" }
+    ov_shell(p, "ADAPTIVE COACH  (GLICKO-2 + UCB1)", sub, acc)
+
+    // 4 pillar rating bars
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 74.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, "AGNOSTIC PILLAR RATINGS (GATED BY RD <= 200)")
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let (rat, rd) = coach_pillar_rating(st, idx)
+        let rank = coach_rank_label(rat, rd)
+        let ry = p.y + 94.0 + i.to_f64() * 34.0
+        host_draw_str((p.x + 22.0).to_f32(), (ry + 7.0).to_f32(), 1.25, 0.92, 0.96, 1.0, 1.0, scenario_name(idx))
+        let frac = std.f64.clamp((rat - 1000.0) / 1100.0, 0.05, 1.0)
+        AdHost.draw_rect((p.x + 150.0).to_f32(), (ry + 4.0).to_f32(), 290.0, 18.0, 0.12, 0.15, 0.20, 1.0)
+        AdHost.draw_rect((p.x + 150.0).to_f32(), (ry + 4.0).to_f32(), (290.0 * frac).to_f32(), 18.0, acc.r.to_f32() * 0.85, acc.g.to_f32() * 0.85, acc.b.to_f32() * 0.85, 1.0)
+        host_draw_str((p.x + 454.0).to_f32(), (ry + 7.0).to_f32(), 1.0, 0.90, 0.95, 1.0, 1.0, "${format_fixed(rat, 0)}  RD:${format_fixed(rd, 0)}  [$rank]")
+    }
+
+    // Progression axes card
+    let axy = p.y + 236.0
+    AdHost.draw_rect((p.x + 22.0).to_f32(), axy.to_f32(), (p.w - 44.0).to_f32(), 42.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), axy.to_f32(), (p.w - 44.0).to_f32(), 42.0, 1.0, 0.20, 0.30, 0.40, 0.9)
+    let cs_lbl = if coach_cold_start_ready(st) { "READY" } else { "${st.cold_start_done}/${st.cold_start_total}" }
+    host_draw_str((p.x + 36.0).to_f32(), (axy + 16.0).to_f32(), 1.25, 0.88, 0.94, 1.0, 1.0, "PEAK: ${format_fixed(st.peak, 1)}   AVG: ${format_fixed(st.avg, 1)}   VERSATILITY: ${format_fixed(st.versatility, 1)}   COLD-START: $cs_lbl")
+
+    // Micro-cycle card
+    let mcy = p.y + 292.0
+    AdHost.draw_rect((p.x + 22.0).to_f32(), mcy.to_f32(), (p.w - 44.0).to_f32(), 144.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), mcy.to_f32(), (p.w - 44.0).to_f32(), 144.0, 1.2, acc.r.to_f32() * 0.65, acc.g.to_f32() * 0.65, acc.b.to_f32() * 0.65, 0.92)
+    host_draw_str((p.x + 36.0).to_f32(), (mcy + 12.0).to_f32(), 1.25, 1.0, 0.84, 0.34, 1.0, "NEXT DRILL: ${st.next_scenario_name}  (${st.focus}, CONF ${format_fixed(st.confidence * 100.0, 0)}%)")
+    let (r_l1, r_l2) = wrap_two_lines(st.rationale, 80)
+    let (w_l1, w_l2) = wrap_two_lines(st.biomech_why, 75)
+    host_draw_str((p.x + 36.0).to_f32(), (mcy + 34.0).to_f32(), 1.0, 0.84, 0.90, 0.96, 1.0, r_l1)
+    if !r_l2.is_empty() {
+        host_draw_str((p.x + 36.0).to_f32(), (mcy + 48.0).to_f32(), 1.0, 0.84, 0.90, 0.96, 1.0, r_l2)
+    }
+    let why_y = if !r_l2.is_empty() { mcy + 68.0 } else { mcy + 54.0 }
+    host_draw_str((p.x + 36.0).to_f32(), why_y.to_f32(), 1.0, 0.66, 0.78, 0.90, 1.0, "WHY: $w_l1")
+    if !w_l2.is_empty() {
+        host_draw_str((p.x + 76.0).to_f32(), (why_y + 14.0).to_f32(), 1.0, 0.66, 0.78, 0.90, 1.0, w_l2)
+    }
+    let drill_txt = if st.drill_file.trim().is_empty() { "STANDARD BENCHMARK" } else { st.drill_file.clone() }
+    host_draw_str((p.x + 36.0).to_f32(), (mcy + 104.0).to_f32(), 1.0, 0.58, 0.74, 0.88, 1.0, "DRILL: $drill_txt   |   REMEASURE: ${st.remeasure}")
+    host_draw_str((p.x + 36.0).to_f32(), (mcy + 122.0).to_f32(), 1.0, 0.45, 0.92, 0.68, 1.0, "SENS STATUS: ${st.sens_status}   ${st.train_sens_note}")
+
+    ov_btn(p.x + 22.0, p.y + 456.0, 184.0, 34.0, "PLAY NEXT DRILL", true, acc)
+    ov_btn(p.x + 220.0, p.y + 456.0, 148.0, 34.0, "RELOAD STATE", false, acc)
+    if ex.toast_ms > 0.0 {
+        host_draw_str((p.x + 382.0).to_f32(), (p.y + 469.0).to_f32(), 1.0, 0.38, 0.96, 0.65, 1.0, ex.toast_msg)
+    }
+}
+
+priv fn draw_sens_tools_overlay(cfg: AppConfig, ex: OverlayExtras, acc: Rgb, sw: f64, sh: f64, p: UiRect) needs { AdHost } {
+    let base_cm = config_cm_per_360(cfg)
+    let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
+    let vfov = config_vfov_deg(cfg, aspect)
+    ov_shell(p, "SENS TOOLS  (DPI / MDM / A-B)", "BASE: ${format_fixed(base_cm, 2)} cm/360   NOMINAL DPI: ${format_fixed(cfg.dpi, 0)}", acc)
+
+    // Section 1: Physical DPI calibrator
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 72.0).to_f32(), (p.w - 44.0).to_f32(), 108.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 72.0).to_f32(), (p.w - 44.0).to_f32(), 108.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 84.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "1. PHYSICAL DPI CALIBRATOR  (RULER SWIPE)")
+    for i in 0..3 {
+        let cm_v: f64 = match i { 0 => 10.0, 1 => 20.0, _ => 30.0 }
+        let active_cm = std.f64.abs(ex.dpi_calib.target_cm - cm_v) < 0.5
+        ov_btn(p.x + 36.0 + i.to_f64() * 88.0, p.y + 112.0, 80.0, 28.0, "${format_fixed(cm_v, 0)} CM", active_cm, acc)
+    }
+    let cal_lbl = if ex.dpi_calib.active { "FINISH SWIPE" } else { "START SWIPE" }
+    ov_btn(p.x + 312.0, p.y + 112.0, 136.0, 28.0, cal_lbl, ex.dpi_calib.active, acc)
+    if ex.dpi_calib.has_result {
+        ov_btn(p.x + 462.0, p.y + 112.0, 128.0, 28.0, "APPLY DPI", false, acc)
+    }
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 154.0).to_f32(), 1.0, 0.68, 0.84, 0.96, 1.0, "COUNTS: ${ex.dpi_calib.accum_counts}   ${ex.dpi_calib.status_msg}")
+
+    // Section 2: MDM / ADS scaling
+    let zvfov = zoom_vfov_from_idx(ex.mdm_zoom_idx)
+    let (mult, zcm) = ads_sens_preview(base_cm, vfov, zvfov, ex.mdm_coeff)
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 194.0).to_f32(), (p.w - 44.0).to_f32(), 86.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 194.0).to_f32(), (p.w - 44.0).to_f32(), 86.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 206.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "2. MDM / ADS SCALING   (VFOV ${format_fixed(vfov, 1)} -> ${format_fixed(zvfov, 1)})")
+    let mdm_lbl = if ex.mdm_coeff < 0.1 { "MDM 0% (FOCAL)" } else { "MDM 100% (EDGE)" }
+    ov_btn(p.x + 36.0, p.y + 234.0, 168.0, 28.0, mdm_lbl, true, acc)
+    ov_btn(p.x + 216.0, p.y + 234.0, 148.0, 28.0, zoom_label_from_idx(ex.mdm_zoom_idx), false, acc)
+    host_draw_str((p.x + 382.0).to_f32(), (p.y + 244.0).to_f32(), 1.25, acc.r.to_f32(), acc.g.to_f32(), acc.b.to_f32(), 1.0, "MULT ${format_fixed(mult, 3)}   ${format_fixed(zcm, 1)} cm/360")
+
+    // Section 3: Temp Error-Augmentation Training Sens (RefleK's)
+    AdHost.draw_rect((p.x + 22.0).to_f32(), (p.y + 294.0).to_f32(), (p.w - 44.0).to_f32(), 92.0, 0.04, 0.06, 0.09, 0.96)
+    AdHost.draw_rect_border((p.x + 22.0).to_f32(), (p.y + 294.0).to_f32(), (p.w - 44.0).to_f32(), 92.0, 1.0, 0.22, 0.32, 0.42, 0.9)
+    let eff_cm = train_sens_effective_cm360(ex.train_sens, base_cm)
+    host_draw_str((p.x + 36.0).to_f32(), (p.y + 306.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "3. TEMP TRAINING SENS (AUTO-REVERTS IN ${ex.train_sens.rounds_left} ROUNDS)")
+    ov_btn(p.x + 36.0, p.y + 334.0, 118.0, 28.0, "OFF (BASE)", !ex.train_sens.enabled, acc)
+    ov_btn(p.x + 166.0, p.y + 334.0, 178.0, 28.0, "FINE +10% (OVER)", ex.train_sens.enabled && ex.train_sens.mode == 1, acc)
+    ov_btn(p.x + 356.0, p.y + 334.0, 206.0, 28.0, "DECISIVE -10% (UNDER)", ex.train_sens.enabled && ex.train_sens.mode == 2, acc)
+    host_draw_str((p.x + 580.0).to_f32(), (p.y + 344.0).to_f32(), 1.0, 1.0, 0.84, 0.34, 1.0, "${format_fixed(eff_cm, 1)} cm/360")
+
+    // Section 4: A/B sweep summary strip
+    let (_, sw_note) = sweep_best_band(ex.sweep)
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 408.0).to_f32(), 1.0, 0.72, 0.84, 0.96, 1.0, "A/B: -12%=${format_fixed(sweep_band_cm360(ex.sweep, 0), 0)}cm(${format_fixed(sweep_band_mean(ex.sweep, 0), 0)}) BASE=${format_fixed(sweep_band_cm360(ex.sweep, 1), 0)}cm(${format_fixed(sweep_band_mean(ex.sweep, 1), 0)}) +12%=${format_fixed(sweep_band_cm360(ex.sweep, 2), 0)}cm(${format_fixed(sweep_band_mean(ex.sweep, 2), 0)})")
+    host_draw_str((p.x + 22.0).to_f32(), (p.y + 430.0).to_f32(), 1.0, 0.48, 0.92, 0.68, 1.0, "A/B: $sw_note  |  ACCEL: ${accel_curve_label(0)}  |  ANTI-PLACEBO GUARD")
+}
+
+priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHost } {
+    ov_shell(p, "GHOST REPLAY COMPARATOR", "PB POINTS: ${ex.ghost.pb_points.len()}   CURRENT: ${ex.ghost.cur_points.len()}", acc)
+    let ax = p.x + 22.0
+    let ay = p.y + 74.0
+    let aw = p.w - 44.0
+    let ah: f64 = 310.0
+    AdHost.draw_rect(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 0.03, 0.05, 0.08, 0.98)
+    AdHost.draw_rect_border(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 1.2, 0.24, 0.34, 0.46, 0.95)
+    // Center cross guides
+    let cx = ax + aw * 0.5
+    let cy = ay + ah * 0.5
+    AdHost.draw_rect(ax.to_f32(), cy.to_f32(), aw.to_f32(), 1.0, 0.14, 0.20, 0.28, 0.85)
+    AdHost.draw_rect(cx.to_f32(), ay.to_f32(), 1.0, ah.to_f32(), 0.14, 0.20, 0.28, 0.85)
+
+    // Plot PB camera dots (cyan/emerald)
+    let pb_n = ex.ghost.pb_points.len()
+    let pb_stride: u64 = if pb_n > 200 { pb_n / 200 } else { 1 }
+    let pi: u64 = 0
+    while pi < pb_n {
+        let gp = ex.ghost.pb_points[pi]
+        let px = cx + std.f64.clamp(gp.cam_yaw, -28.0, 28.0) * (aw / 60.0)
+        let py = cy - std.f64.clamp(gp.cam_pitch, -16.0, 16.0) * (ah / 34.0)
+        AdHost.draw_rect((px - 1.5).to_f32(), (py - 1.5).to_f32(), 3.0, 3.0, 0.22, 0.92, 0.68, 0.78)
+        pi += pb_stride
+    }
+    // Plot current run camera dots (amber)
+    let cn = ex.ghost.cur_points.len()
+    let c_stride: u64 = if cn > 200 { cn / 200 } else { 1 }
+    let ci: u64 = 0
+    while ci < cn {
+        let gp = ex.ghost.cur_points[ci]
+        let px = cx + std.f64.clamp(gp.cam_yaw, -28.0, 28.0) * (aw / 60.0)
+        let py = cy - std.f64.clamp(gp.cam_pitch, -16.0, 16.0) * (ah / 34.0)
+        AdHost.draw_rect((px - 1.5).to_f32(), (py - 1.5).to_f32(), 3.0, 3.0, 1.0, 0.76, 0.22, 0.85)
+        ci += c_stride
+    }
+    // Animated playhead markers
+    if ghost_sample_at(ex.ghost.pb_points, ex.ghost.play_ms) is .Some(pb_cur) {
+        let px = cx + std.f64.clamp(pb_cur.cam_yaw, -28.0, 28.0) * (aw / 60.0)
+        let py = cy - std.f64.clamp(pb_cur.cam_pitch, -16.0, 16.0) * (ah / 34.0)
+        AdHost.draw_rect((px - 5.0).to_f32(), (py - 5.0).to_f32(), 10.0, 10.0, 0.22, 0.98, 0.70, 1.0)
+    }
+    if ghost_sample_at(ex.ghost.cur_points, ex.ghost.play_ms) is .Some(my_cur) {
+        let px = cx + std.f64.clamp(my_cur.cam_yaw, -28.0, 28.0) * (aw / 60.0)
+        let py = cy - std.f64.clamp(my_cur.cam_pitch, -16.0, 16.0) * (ah / 34.0)
+        AdHost.draw_rect((px - 4.0).to_f32(), (py - 4.0).to_f32(), 8.0, 8.0, 1.0, 0.88, 0.28, 1.0)
+    }
+
+    let (cur_err, pb_err) = ghost_compare_mean_err(ex.ghost)
+    host_draw_str((ax + 12.0).to_f32(), (ay + 12.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN = PB (${format_fixed(pb_err, 2)} deg avg err)")
+    host_draw_str((ax + 290.0).to_f32(), (ay + 12.0).to_f32(), 1.0, 1.0, 0.80, 0.26, 1.0, "AMBER = CURRENT (${format_fixed(cur_err, 2)} deg avg err)")
+
+    let play_lbl = if ex.ghost.playing { "PAUSE" } else { "PLAY" }
+    ov_btn(p.x + 22.0, p.y + 404.0, 108.0, 34.0, play_lbl, ex.ghost.playing, acc)
+    ov_btn(p.x + 142.0, p.y + 404.0, 128.0, 34.0, "SPEED ${format_fixed(ex.ghost.speed, 1)}x", false, acc)
+    host_draw_str((p.x + 292.0).to_f32(), (p.y + 417.0).to_f32(), 1.25, 0.86, 0.92, 1.0, 1.0, "TIME: ${format_fixed(ex.ghost.play_ms / 1000.0, 1)}s / ${format_fixed(ghost_duration_ms(ex.ghost.pb_points) / 1000.0, 1)}s")
+}
+
+pub fn draw_active_overlay(mode: i32, cfg: AppConfig, ex: OverlayExtras, sw: f64, sh: f64) needs { AdHost } {
+    if mode == OVERLAY_NONE {
+        return
+    }
+    AdHost.draw_rect(0.0, 0.0, sw.to_f32(), sh.to_f32(), 0.01, 0.02, 0.04, 0.90)
+    let acc = ui_accent_rgb(cfg.ui_accent_idx)
+    let p = overlay_panel_rect(sw, sh)
+    if mode == OVERLAY_RESULTS_PLUS {
+        draw_results_plus_overlay(ex, acc, p)
+    } else if mode == OVERLAY_COACH {
+        draw_coach_overlay(ex, acc, p)
+    } else if mode == OVERLAY_SENS_TOOLS {
+        draw_sens_tools_overlay(cfg, ex, acc, sw, sh, p)
+    } else if mode == OVERLAY_GHOST {
+        draw_ghost_overlay(ex, acc, p)
+    }
+}
+
+pub fn handle_overlay_click(mode: i32, mx: f64, my: f64, sw: f64, sh: f64, has_calib_res: bool) -> (i32, i32) {
+    let p = overlay_panel_rect(sw, sh)
+    if rect_hit(UiRect { x: p.x + p.w - 110.0, y: p.y + 18.0, w: 88.0, h: 28.0 }, mx, my) {
+        return (OACT_CLOSE, 0)
+    }
+    if mode == OVERLAY_RESULTS_PLUS {
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 426.0, w: 168.0, h: 34.0 }, mx, my) {
+            return (OACT_EXPORT_CSV, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 204.0, y: p.y + 426.0, w: 152.0, h: 34.0 }, mx, my) {
+            return (OACT_OPEN_GHOST, 0)
+        }
+    } else if mode == OVERLAY_COACH {
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 456.0, w: 184.0, h: 34.0 }, mx, my) {
+            return (OACT_PLAY_COACH_DRILL, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 220.0, y: p.y + 456.0, w: 148.0, h: 34.0 }, mx, my) {
+            return (OACT_RELOAD_COACH, 0)
+        }
+    } else if mode == OVERLAY_SENS_TOOLS {
+        for i in 0..3 {
+            if rect_hit(UiRect { x: p.x + 36.0 + i.to_f64() * 88.0, y: p.y + 112.0, w: 80.0, h: 28.0 }, mx, my) {
+                return (OACT_CALIB_CM, i.to_i32())
+            }
+        }
+        if rect_hit(UiRect { x: p.x + 312.0, y: p.y + 112.0, w: 136.0, h: 28.0 }, mx, my) {
+            return (OACT_CALIB_TOGGLE, 0)
+        }
+        if has_calib_res && rect_hit(UiRect { x: p.x + 462.0, y: p.y + 112.0, w: 128.0, h: 28.0 }, mx, my) {
+            return (OACT_CALIB_APPLY, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 234.0, w: 168.0, h: 28.0 }, mx, my) {
+            return (OACT_MDM_TOGGLE, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 216.0, y: p.y + 234.0, w: 148.0, h: 28.0 }, mx, my) {
+            return (OACT_ZOOM_CYCLE, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 334.0, w: 118.0, h: 28.0 }, mx, my) {
+            return (OACT_TRAIN_MODE, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 166.0, y: p.y + 334.0, w: 178.0, h: 28.0 }, mx, my) {
+            return (OACT_TRAIN_MODE, 1)
+        }
+        if rect_hit(UiRect { x: p.x + 356.0, y: p.y + 334.0, w: 206.0, h: 28.0 }, mx, my) {
+            return (OACT_TRAIN_MODE, 2)
+        }
+    } else if mode == OVERLAY_GHOST {
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 404.0, w: 108.0, h: 34.0 }, mx, my) {
+            return (OACT_GHOST_PLAY, 0)
+        }
+        if rect_hit(UiRect { x: p.x + 142.0, y: p.y + 404.0, w: 128.0, h: 34.0 }, mx, my) {
+            return (OACT_GHOST_SPEED, 0)
+        }
+    }
+    (OACT_NONE, 0)
+}

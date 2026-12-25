@@ -11,6 +11,8 @@ pub const ACT_SAVE: i32 = 3
 pub const ACT_RESET_CFG: i32 = 4
 pub const ACT_QUIT: i32 = 5
 pub const ACT_SWITCH_SCENARIO: i32 = 6
+pub const ACT_OPEN_COACH: i32 = 7
+pub const ACT_OPEN_SENS_TOOLS: i32 = 8
 
 // Drag slider IDs
 pub const DRAG_NONE: i32 = 0
@@ -45,6 +47,7 @@ pub struct MenuState {
     pub show_diag: bool
     pub edit_field: i32
     pub edit_buf: str
+    pub overlay_mode: i32
 }
 
 @derive(Copy)
@@ -60,7 +63,8 @@ pub struct MenuInput {
 pub fn menu_new() -> MenuState {
     MenuState {
         open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false,
-        save_toast_ms: 0.0, history_filter: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: ""
+        save_toast_ms: 0.0, history_filter: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
+        overlay_mode: OVERLAY_NONE
     }
 }
 
@@ -249,6 +253,14 @@ pub fn menu_cross_gap_rect(p: UiRect) -> UiRect {
     UiRect { x: p.x + 498.0, y: p.y + 428.0, w: 96.0, h: 26.0 }
 }
 
+pub fn menu_sens_tools_btn_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 564.0, y: p.y + 428.0, w: 172.0, h: 28.0 }
+}
+
+pub fn menu_coach_btn_rect(p: UiRect) -> UiRect {
+    UiRect { x: p.x + 480.0, y: p.y + 110.0, w: 136.0, h: 26.0 }
+}
+
 pub fn menu_footer_save(p: UiRect) -> UiRect {
     UiRect { x: p.x + 24.0, y: p.y + 492.0, w: 148.0, h: 36.0 }
 }
@@ -401,6 +413,10 @@ fn handle_tab0_click(mut m: MenuState, mut cfg: AppConfig, mx: f64, my: f64, p: 
         m.keep_cm360 = !m.keep_cm360
         return
     }
+    if rect_hit(menu_sens_tools_btn_rect(p), mx, my) {
+        m.overlay_mode = OVERLAY_SENS_TOOLS
+        return
+    }
     if cfg.game_idx == 5 {
         for i in 0..2 {
             let r = UiRect { x: p.x + 590.0 + i.to_f64() * 74.0, y: p.y + 428.0, w: 68.0, h: 28.0 }
@@ -451,6 +467,10 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
         } else if m.tab == 2 {
             action = handle_tab2_click(mut m, mut cfg, inp.mx, inp.my, p)
         } else if m.tab == 3 {
+            if rect_hit(menu_coach_btn_rect(p), inp.mx, inp.my) {
+                m.overlay_mode = OVERLAY_COACH
+                return ACT_OPEN_COACH
+            }
             for d in 0..3 {
                 let d_idx = d.to_i32()
                 if rect_hit(menu_difficulty_rect(p, d_idx), inp.mx, inp.my) {

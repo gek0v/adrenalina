@@ -22,6 +22,7 @@ IGNORE_DIRS = {
     "dist",
     "build",
     "assets",
+    "data",
 }
 
 TEXT_EXTENSIONS = {

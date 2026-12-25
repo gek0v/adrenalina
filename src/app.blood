@@ -8,29 +8,19 @@ const VK_MENU: u32 = 18
 const VK_ESCAPE: u32 = 27
 const VK_SPACE: u32 = 32
 const VK_R: u32 = 82
+const VK_P: u32 = 80
 const VK_F1: u32 = 112
 const VK_F2: u32 = 113
 const VK_F3: u32 = 114
 const VK_F11: u32 = 122
 
-const PHASE_READY: i32 = 0
-const PHASE_COUNTDOWN: i32 = 1
-const PHASE_PLAYING: i32 = 2
-const PHASE_FINISHED: i32 = 3
+pub const PHASE_READY: i32 = 0
+pub const PHASE_COUNTDOWN: i32 = 1
+pub const PHASE_PLAYING: i32 = 2
+pub const PHASE_FINISHED: i32 = 3
 const COUNTDOWN_NS: u64 = 3000000000
 
-priv fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
-    let ok = config_save_file(CONFIG_PATH, cfg)
-    if ok {
-        m.dirty = false
-        m.save_toast_ms = 2200.0
-        host_log_str(0, "config saved to adrenalina_config.cfg")
-    } else {
-        host_log_str(2, "failed to save config to adrenalina_config.cfg")
-    }
-}
-
-priv fn reset_active_scenario(
+pub fn reset_active_scenario(
     cfg: AppConfig,
     mut scen: StaticScenario,
     mut dyn_scen: DynamicScenario,
@@ -44,60 +34,6 @@ priv fn reset_active_scenario(
         dyn_reset(mut dyn_scen, cfg.scenario_idx, cfg.round_duration_s, cfg.target_radius, now_ns)
     }
     AdTelem.reset()
-}
-
-priv fn flush_finished_round(
-    mut cfg: AppConfig,
-    mut menu: MenuState,
-    scen: StaticScenario,
-    dyn_scen: DynamicScenario,
-    aspect: f64
-) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
-    let is_static = cfg.scenario_idx == SCENARIO_STATIC
-    let score = if is_static { scen.score } else { dyn_scen.score }
-    let hits = if is_static { scen.hits } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.kills } else { 0 } }
-    let misses = if is_static { scen.misses } else { 0 }
-    let acc_tot = if is_static { static_accuracy_pct(scen) } else { dyn_tot_pct(dyn_scen) }
-    let rmse_over = if is_static { scen.avg_overshoot_deg } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.avg_overshoot_deg } else { dyn_rmse_deg(dyn_scen) } }
-    let ttk = if is_static { scen.avg_ttk_ms } else { dyn_scen.avg_ttk_ms }
-    let kpm = if is_static { static_kpm(scen) } else { dyn_kpm(dyn_scen) }
-
-    let sum = AdTelemSummary {
-        scenario_idx: cfg.scenario_idx,
-        game_idx: cfg.game_idx,
-        dpi: cfg.dpi.to_f32(),
-        sens: cfg.sens.to_f32(),
-        cm_per_360: config_cm_per_360(cfg).to_f32(),
-        vfov_deg: config_vfov_deg(cfg, aspect).to_f32(),
-        duration_s: cfg.round_duration_s,
-        score: score,
-        hits: hits,
-        misses: misses,
-        acc_or_tot_pct: acc_tot.to_f32(),
-        rmse_or_over_deg: rmse_over.to_f32(),
-        avg_ttk_ms: ttk.to_f32(),
-        kpm: kpm.to_f32(),
-    }
-    let flush_rc = AdTelem.flush_session(sum)
-    if flush_rc != 0 {
-        host_log_str(2, "telemetry flush failed rc=$flush_rc")
-    }
-    if config_set_best_for(mut cfg, cfg.scenario_idx, score) {
-        save_cfg(mut menu, cfg)
-    }
-    host_log_str(0, "round done scenario=${scenario_slug(cfg.scenario_idx)} score=$score acc_tot=${format_fixed(acc_tot, 1)} saved_id=${AdTelem.last_saved_id()}")
-    AdTelem.last_saved_id()
-}
-
-pub fn validate_map_file(path: str) -> (u8, str) needs { std.sys.Fs } {
-    let .Some(spec) = map_spec_load_file(path) else {
-        return (1, "MAP READ ERROR: $path\n")
-    }
-    let (ok, err) = map_spec_validate(spec)
-    if ok {
-        return (0, "MAP OK: ${spec.id}\n${map_spec_to_text(spec)}")
-    }
-    (1, "MAP INVALID: $err\n")
 }
 
 pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
@@ -184,6 +120,8 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
     let flick_times: Vec<u64> = []
     let flick_start_ns = t0_ns
     let rk = RoundKinematics { avg_sparc: 0.0, avg_ldlj: 0.0, flick_count: 0 }
+    let ex = extras_new(cfg, t0_ns)
+    extras_load_assets(mut ex, cfg.scenario_idx)
     let alt_down = false
     let lmb_down = false
 
@@ -196,7 +134,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
         let now_ns = AdHost.qpc_ns()
         let dt_ns = if now_ns >= prev_ns { now_ns - prev_ns } else { 0 }
         prev_ns = now_ns
-        menu_tick(mut menu, dt_ns.to_f64() / 1000000.0)
+        let dt_ms_f = dt_ns.to_f64() / 1000000.0
+        menu_tick(mut menu, dt_ms_f)
+        extras_tick(mut ex, dt_ms_f)
 
         while AdHost.pop_key_event(mut key_ev) != 0 {
             if menu.open && menu.edit_field != EDIT_NONE && key_ev.ch != 0 && key_ev.down != 0 {
@@ -207,10 +147,16 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 // Swallow keydown shortcuts (R, SPACE, ESC, TAB, F-keys) while typing numbers.
             } else if key_ev.down != 0 && key_ev.repeat == 0 {
                 if key_ev.vk == VK_ESCAPE || key_ev.vk == VK_TAB {
-                    menu.open = !menu.open
-                    menu.drag_id = DRAG_NONE
-                    lmb_down = false
-                    AdHost.set_cursor_locked(if menu.open || round_phase == PHASE_FINISHED { 0 } else { 1 })
+                    if menu.overlay_mode != OVERLAY_NONE {
+                        menu.overlay_mode = OVERLAY_NONE
+                    } else {
+                        menu.open = !menu.open
+                        menu.drag_id = DRAG_NONE
+                        lmb_down = false
+                        AdHost.set_cursor_locked(if menu.open || round_phase == PHASE_FINISHED { 0 } else { 1 })
+                    }
+                } else if key_ev.vk == VK_P && round_phase == PHASE_FINISHED && !menu.open {
+                    menu.overlay_mode = if menu.overlay_mode == OVERLAY_RESULTS_PLUS { OVERLAY_NONE } else { OVERLAY_RESULTS_PLUS }
                 } else if key_ev.vk == VK_F11 || (key_ev.vk == VK_RETURN && alt_down) {
                     cfg.fullscreen = if cfg.fullscreen == 0 { 1 } else { 0 }
                     AdHost.set_fullscreen(cfg.fullscreen)
@@ -305,8 +251,13 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             }
             if d_quit { running = false }
         }
-        let prof = config_sensitivity_profile(cfg)
+        let base_prof = config_sensitivity_profile(cfg)
+        let eff_cm = train_sens_effective_cm360(ex.train_sens, base_prof.cm_per_360)
+        let prof = SensitivityProfile { dpi_calibrated: base_prof.dpi_calibrated, cm_per_360: eff_cm, y_x_ratio: base_prof.y_x_ratio }
         while AdHost.pop_raw_event(mut raw_ev) != 0 {
+            if ex.dpi_calib.active {
+                dpi_calib_add_dx(mut ex.dpi_calib, raw_ev.dx)
+            }
             if !demo.active && !menu.open && focused && round_phase != PHASE_FINISHED {
                 let (dyaw, dpitch) = counts_to_deg(prof, raw_ev.dx, raw_ev.dy)
                 let ev_lmb_edge = (raw_ev.btn_mask & 0x0100) != 0
@@ -326,7 +277,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                             flick_times.push(raw_ev.t_ns)
                         }
                         if ev_lmb_edge {
+                            extras_update_cam_speed(mut ex, scen.cam_yaw_deg, scen.cam_pitch_deg, raw_ev.t_ns)
                             let fb = static_fire(mut scen, raw_ev.t_ns)
+                            let shot_sparc: f64 = 0.0
                             if fb.hit {
                                 AdAudio.play_hit()
                                 if flick_path.len() >= 4 {
@@ -334,6 +287,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                                     let raw_spd = angular_speeds_from_path(flick_path, flick_times)
                                     let uni_spd = uniform_resample_speeds(raw_spd, flick_times, DEFAULT_RESAMPLE_HZ)
                                     let ldlj = log_dimensionless_jerk(uni_spd, 1.0 / DEFAULT_RESAMPLE_HZ)
+                                    shot_sparc = ph.sparc
                                     let n_f = (rk.flick_count + 1).to_f64()
                                     rk.avg_sparc = rk.avg_sparc + (ph.sparc - rk.avg_sparc) / n_f
                                     rk.avg_ldlj = rk.avg_ldlj + (ldlj - rk.avg_ldlj) / n_f
@@ -346,6 +300,13 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                                 AdAudio.play_miss()
                             }
                             if scen.running && !scen.finished {
+                                let dy_s = scen.last_target_pos.yaw - ex.last_shot_yaw
+                                let dp_s = scen.last_target_pos.pitch - ex.last_shot_pitch
+                                let rt_s = ex.round_elapsed_ms - ex.shot_start_ms
+                                rp_record_shot(mut ex.rp, ex.round_elapsed_ms, dy_s, dp_s, rt_s, fb.along_deg, fb.along_deg, fb.cross_deg, ex.last_cam_speed_deg_s, shot_sparc, fb.hit)
+                                ex.shot_start_ms = ex.round_elapsed_ms
+                                ex.last_shot_yaw = scen.cam_yaw_deg
+                                ex.last_shot_pitch = scen.cam_pitch_deg
                                 let hit_flag: u32 = if fb.hit { shot_flag | 4 } else { shot_flag }
                                 AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, scen.cam_yaw_deg.to_f32(), scen.cam_pitch_deg.to_f32(), scen.last_target_pos.yaw.to_f32(), scen.last_target_pos.pitch.to_f32(), hit_flag)
                             }
@@ -380,6 +341,14 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             let ui_pressed: u32 = 0
             let ui_wheel: i32 = 0
             let _ok = AdHost.mouse_ui_state(mut ui_x, mut ui_y, mut ui_down, mut ui_pressed, mut ui_wheel)
+            if menu.overlay_mode != OVERLAY_NONE && (ui_pressed & 1) != 0 {
+                let (oact, oarg) = handle_overlay_click(menu.overlay_mode, ui_x.to_f64(), ui_y.to_f64(), sw, sh, ex.dpi_calib.has_result)
+                if handle_overlay_action(oact, oarg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns) == 1 {
+                    round_phase = PHASE_READY
+                    saved_round = false
+                    AdHost.set_cursor_locked(1)
+                }
+            } else {
             let act = menu_update(mut menu, mut cfg, MenuInput {
                 mx: ui_x.to_f64(), my: ui_y.to_f64(),
                 down: (ui_down & 1) != 0, pressed: (ui_pressed & 1) != 0,
@@ -418,8 +387,11 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 menu.dirty = true
                 static_set_radius(mut scen, cfg.target_radius)
                 dyn_set_radius(mut dyn_scen, cfg.target_radius)
+            } else if act == ACT_OPEN_COACH {
+                extras_load_assets(mut ex, cfg.scenario_idx)
             } else if act == ACT_QUIT {
                 running = false
+            }
             }
         } else if !menu.open {
             if round_phase == PHASE_COUNTDOWN {
@@ -445,6 +417,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                     flick_times = []
                     flick_start_ns = now_ns
                     rk = RoundKinematics { avg_sparc: 0.0, avg_ldlj: 0.0, flick_count: 0 }
+                    extras_reset_round(mut ex, cfg, aspect, now_ns)
                     AdAudio.play_kill()
                 } else {
                     countdown_ns -= cd_step
@@ -455,12 +428,17 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                     }
                 }
             } else if round_phase == PHASE_PLAYING {
+                ex.round_elapsed_ms += dt_ms_f
                 if cfg.scenario_idx == SCENARIO_STATIC {
+                    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, scen.cam_yaw_deg, scen.cam_pitch_deg, scen.last_target_pos.yaw, scen.last_target_pos.pitch, 0)
                     static_tick(mut scen, dt_ns)
                     if scen.finished && !saved_round {
                         saved_round = true
                         round_phase = PHASE_FINISHED
                         lmb_down = false
+                        let s_band: i32 = if ex.train_sens.mode == 1 { 0 } else { if ex.train_sens.mode == 2 { 2 } else { 1 } }
+                        sweep_record(mut ex.sweep, s_band, scen.score.to_f64())
+                        let _rev = train_sens_on_round_done(mut ex.train_sens)
                         AdHost.set_cursor_locked(0)
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
@@ -470,6 +448,10 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 } else {
                     let dyn_fire = if demo.active { demo_lmb } else { lmb_down && focused }
                     let ev = dyn_step(mut dyn_scen, dt_ns, dyn_fire, now_ns)
+                    let tgt_p = dyn_primary_target_ang(dyn_scen)
+                    let err_d = std.f64.sqrt((dyn_scen.cam_yaw_deg - tgt_p.yaw) * (dyn_scen.cam_yaw_deg - tgt_p.yaw) + (dyn_scen.cam_pitch_deg - tgt_p.pitch) * (dyn_scen.cam_pitch_deg - tgt_p.pitch))
+                    rp_record_tracking_tick(mut ex.rp, dyn_scen.was_on_target, err_d, 1.8, dyn_scen.cam_yaw_deg - tgt_p.yaw, dt_ms_f, if dyn_fire && dyn_scen.was_on_target { 340.0 } else { 0.0 })
+                    ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if dyn_scen.was_on_target { 4 } else { 0 })
                     if dyn_fire {
                         if shot_sfx_cd_ns <= dt_ns {
                             shot_sfx_cd_ns = 75000000
@@ -491,11 +473,37 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                         saved_round = true
                         round_phase = PHASE_FINISHED
                         lmb_down = false
+                        let s_band: i32 = if ex.train_sens.mode == 1 { 0 } else { if ex.train_sens.mode == 2 { 2 } else { 1 } }
+                        sweep_record(mut ex.sweep, s_band, dyn_scen.score.to_f64())
+                        let _rev = train_sens_on_round_done(mut ex.train_sens)
                         AdHost.set_cursor_locked(0)
                         AdAudio.play_round_done()
                         last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
                         history_rows = history_load_file(SESSIONS_CSV_PATH)
                         round_hist = history_stats(history_rows, cfg.scenario_idx)
+                    }
+                }
+            } else if round_phase == PHASE_FINISHED && !demo.active {
+                let ux: i32 = 0
+                let uy: i32 = 0
+                let ud: u32 = 0
+                let up: u32 = 0
+                let uw: i32 = 0
+                let _ok = AdHost.mouse_ui_state(mut ux, mut uy, mut ud, mut up, mut uw)
+                if (up & 1) != 0 {
+                    if menu.overlay_mode != OVERLAY_NONE {
+                        let (oact, oarg) = handle_overlay_click(menu.overlay_mode, ux.to_f64(), uy.to_f64(), sw, sh, ex.dpi_calib.has_result)
+                        if handle_overlay_action(oact, oarg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns) == 1 {
+                            round_phase = PHASE_READY
+                            saved_round = false
+                            AdHost.set_cursor_locked(1)
+                        }
+                    } else {
+                        let hit_ov = round_summary_btn_hit(ux.to_f64(), uy.to_f64(), sw, sh)
+                        if hit_ov != OVERLAY_NONE {
+                            extras_load_assets(mut ex, cfg.scenario_idx)
+                            menu.overlay_mode = hit_ov
+                        }
                     }
                 }
             }
@@ -569,7 +577,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
         }
 
         AdHost.get_perf(mut perf)
-        render_overlay(menu, cfg, scen, dyn_scen, rk, history_rows, round_hist, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, sw, sh)
+        render_overlay(menu, cfg, scen, dyn_scen, rk, history_rows, round_hist, perf, last_saved_id, round_phase, countdown_ns.to_f64() / 1000000000.0, ex, sw, sh)
         if AdHost.end_frame(cfg.vsync) < 0 {
             host_log_str(2, "fatal D3D11 present failure, shutting down")
             running = false

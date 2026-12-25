@@ -1,7 +1,7 @@
 # 00 — Resumen Ejecutivo y Hoja de Ruta (`adrenalina`)
 
 Fecha: 2026-12-25  
-Estado: **Fase 5 completada — hoja de ruta ampliada hasta Fase 9 (análisis Aimlabs+ y KovaaK's)**
+Estado: **Fases 0–9 completadas — roadmap completo implementado y verificado (`adrenalina v0.1.0`)**
 
 ## Objetivo del Proyecto
 

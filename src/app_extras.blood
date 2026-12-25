@@ -1,0 +1,148 @@
+namespace adrenalina
+
+pub fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
+    let ok = config_save_file(CONFIG_PATH, cfg)
+    if ok {
+        m.dirty = false
+        m.save_toast_ms = 2200.0
+        host_log_str(0, "config saved to adrenalina_config.cfg")
+    } else {
+        host_log_str(2, "failed to save config to adrenalina_config.cfg")
+    }
+}
+
+pub fn flush_finished_round(
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    scen: StaticScenario,
+    dyn_scen: DynamicScenario,
+    aspect: f64
+) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
+    let is_static = cfg.scenario_idx == SCENARIO_STATIC
+    let score = if is_static { scen.score } else { dyn_scen.score }
+    let hits = if is_static { scen.hits } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.kills } else { 0 } }
+    let misses = if is_static { scen.misses } else { 0 }
+    let acc_tot = if is_static { static_accuracy_pct(scen) } else { dyn_tot_pct(dyn_scen) }
+    let rmse_over = if is_static { scen.avg_overshoot_deg } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.avg_overshoot_deg } else { dyn_rmse_deg(dyn_scen) } }
+    let ttk = if is_static { scen.avg_ttk_ms } else { dyn_scen.avg_ttk_ms }
+    let kpm = if is_static { static_kpm(scen) } else { dyn_kpm(dyn_scen) }
+
+    let sum = AdTelemSummary {
+        scenario_idx: cfg.scenario_idx,
+        game_idx: cfg.game_idx,
+        dpi: cfg.dpi.to_f32(),
+        sens: cfg.sens.to_f32(),
+        cm_per_360: config_cm_per_360(cfg).to_f32(),
+        vfov_deg: config_vfov_deg(cfg, aspect).to_f32(),
+        duration_s: cfg.round_duration_s,
+        score: score,
+        hits: hits,
+        misses: misses,
+        acc_or_tot_pct: acc_tot.to_f32(),
+        rmse_or_over_deg: rmse_over.to_f32(),
+        avg_ttk_ms: ttk.to_f32(),
+        kpm: kpm.to_f32(),
+    }
+    let flush_rc = AdTelem.flush_session(sum)
+    if flush_rc != 0 {
+        host_log_str(2, "telemetry flush failed rc=$flush_rc")
+    }
+    if config_set_best_for(mut cfg, cfg.scenario_idx, score) {
+        save_cfg(mut menu, cfg)
+    }
+    host_log_str(0, "round done scenario=${scenario_slug(cfg.scenario_idx)} score=$score acc_tot=${format_fixed(acc_tot, 1)} saved_id=${AdTelem.last_saved_id()}")
+    AdTelem.last_saved_id()
+}
+
+pub fn validate_map_file(path: str) -> (u8, str) needs { std.sys.Fs } {
+    let .Some(spec) = map_spec_load_file(path) else {
+        return (1, "MAP READ ERROR: $path\n")
+    }
+    let (ok, err) = map_spec_validate(spec)
+    if ok {
+        return (0, "MAP OK: ${spec.id}\n${map_spec_to_text(spec)}")
+    }
+    (1, "MAP INVALID: $err\n")
+}
+
+pub fn handle_overlay_action(
+    oact: i32,
+    oarg: i32,
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    mut ex: OverlayExtras,
+    mut scen: StaticScenario,
+    mut dyn_scen: DynamicScenario,
+    now_ns: u64
+) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
+    if oact == OACT_CLOSE {
+        menu.overlay_mode = OVERLAY_NONE
+    } else if oact == OACT_EXPORT_CSV {
+        let ok = rp_export_trials_csv(ex.rp, "data/sessions/trials_latest.csv")
+        ex.toast_msg = if ok { "Saved data/sessions/trials_latest.csv" } else { "CSV export failed" }
+        ex.toast_ms = 2400.0
+    } else if oact == OACT_OPEN_GHOST {
+        extras_load_assets(mut ex, cfg.scenario_idx)
+        menu.overlay_mode = OVERLAY_GHOST
+    } else if oact == OACT_PLAY_COACH_DRILL {
+        let nxt = if ex.coach.next_scenario_idx >= 0 && ex.coach.next_scenario_idx < SCENARIO_COUNT { ex.coach.next_scenario_idx } else { 0 }
+        cfg.scenario_idx = nxt
+        menu.dirty = true
+        menu.overlay_mode = OVERLAY_NONE
+        menu.open = false
+        reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+        return 1
+    } else if oact == OACT_RELOAD_COACH {
+        ex.coach = coach_load_state("data/sessions/coach_state.txt")
+        ex.toast_msg = if ex.coach.loaded { "Coach state reloaded" } else { "No coach_state.txt found" }
+        ex.toast_ms = 2000.0
+    } else if oact == OACT_CALIB_CM {
+        let cm_v: f64 = match oarg { 0 => 10.0, 1 => 20.0, _ => 30.0 }
+        ex.dpi_calib.target_cm = cm_v
+    } else if oact == OACT_CALIB_TOGGLE {
+        if ex.dpi_calib.active {
+            let _res = dpi_calib_finish(mut ex.dpi_calib, cfg.dpi)
+        } else {
+            dpi_calib_start(mut ex.dpi_calib, ex.dpi_calib.target_cm)
+        }
+    } else if oact == OACT_CALIB_APPLY {
+        if ex.dpi_calib.has_result && ex.dpi_calib.result_dpi > 50.0 {
+            cfg.dpi = ex.dpi_calib.result_dpi
+            cfg = config_clamp(cfg)
+            menu.dirty = true
+            ex.dpi_calib.status_msg = "Applied calibrated DPI ${format_fixed(cfg.dpi, 0)}"
+        }
+    } else if oact == OACT_MDM_TOGGLE {
+        ex.mdm_coeff = if ex.mdm_coeff < 0.1 { 1.0 } else { 0.0 }
+    } else if oact == OACT_ZOOM_CYCLE {
+        ex.mdm_zoom_idx = (ex.mdm_zoom_idx + 1) % 3
+    } else if oact == OACT_TRAIN_MODE {
+        if oarg == 0 {
+            train_sens_activate(mut ex.train_sens, 0, 0, config_cm_per_360(cfg))
+        } else {
+            train_sens_activate(mut ex.train_sens, oarg, 5, config_cm_per_360(cfg))
+        }
+    } else if oact == OACT_GHOST_PLAY {
+        ex.ghost.playing = !ex.ghost.playing
+    } else if oact == OACT_GHOST_SPEED {
+        ex.ghost.speed = if ex.ghost.speed < 0.75 { 1.0 } else { if ex.ghost.speed < 1.5 { 2.0 } else { 0.5 } }
+    }
+    0
+}
+
+pub fn round_summary_btn_hit(mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
+    let rw: f64 = 496.0
+    let rh: f64 = 304.0
+    let rx = (sw - rw) * 0.5
+    let ry = (sh - rh) * 0.5
+    if rect_hit(UiRect { x: rx + 28.0, y: ry + 234.0, w: 136.0, h: 28.0 }, mx, my) {
+        return OVERLAY_RESULTS_PLUS
+    }
+    if rect_hit(UiRect { x: rx + 180.0, y: ry + 234.0, w: 136.0, h: 28.0 }, mx, my) {
+        return OVERLAY_GHOST
+    }
+    if rect_hit(UiRect { x: rx + 332.0, y: ry + 234.0, w: 136.0, h: 28.0 }, mx, my) {
+        return OVERLAY_COACH
+    }
+    OVERLAY_NONE
+}
