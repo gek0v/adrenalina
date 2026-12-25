@@ -13,6 +13,7 @@ pub const ACT_QUIT: i32 = 5
 pub const ACT_SWITCH_SCENARIO: i32 = 6
 pub const ACT_OPEN_COACH: i32 = 7
 pub const ACT_OPEN_SENS_TOOLS: i32 = 8
+pub const ACT_OPEN_HIST_RESULTS: i32 = 9
 
 // Drag slider IDs
 pub const DRAG_NONE: i32 = 0
@@ -45,6 +46,7 @@ pub struct MenuState {
     pub save_toast_ms: f64
     pub history_filter: i32
     pub history_diff: i32
+    pub history_row_click: i32
     pub show_diag: bool
     pub edit_field: i32
     pub edit_buf: str
@@ -64,7 +66,7 @@ pub struct MenuInput {
 pub fn menu_new() -> MenuState {
     MenuState {
         open: false, tab: 0, drag_id: DRAG_NONE, keep_cm360: true, dirty: false,
-        save_toast_ms: 0.0, history_filter: -1, history_diff: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
+        save_toast_ms: 0.0, history_filter: -1, history_diff: -1, history_row_click: -1, show_diag: false, edit_field: EDIT_NONE, edit_buf: "",
         overlay_mode: OVERLAY_NONE
     }
 }
@@ -501,6 +503,13 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                 if rect_hit(history_diff_pill_rect(p, di), inp.mx, inp.my) {
                     m.history_diff = di - 1
                     return ACT_NONE
+                }
+            }
+            for rw in 0..7 {
+                let rwi = rw.to_i32()
+                if rect_hit(history_row_rect(p, rwi), inp.mx, inp.my) {
+                    m.history_row_click = rwi
+                    return ACT_OPEN_HIST_RESULTS
                 }
             }
         }

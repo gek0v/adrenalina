@@ -1,0 +1,157 @@
+namespace adrenalina
+
+// Pure-Blood reader for `.adraw` v1 (ADR1) binary telemetry files into ResultsPlus + GhostReplay.
+// Offsets match _Static_assert in ffi/win32_telemetry.c (AdRawHeader=64B, AdTelemSample=40B LE).
+
+priv fn le_u32(bytes: [u8], off: u64) -> u32 {
+    let b0 = bytes[off].to_u32()
+    let b1 = bytes[off + 1].to_u32()
+    let b2 = bytes[off + 2].to_u32()
+    let b3 = bytes[off + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+priv fn le_u64(bytes: [u8], off: u64) -> u64 {
+    let lo = le_u32(bytes, off).to_u64()
+    let hi = le_u32(bytes, off + 4).to_u64()
+    lo | (hi << 32)
+}
+
+/// Decodes IEEE-754 little-endian binary32 into finite `f64` (returns `0.0` for NaN/Inf).
+pub fn adraw_f32_le(bytes: [u8], off: u64) -> f64 {
+    let bits = le_u32(bytes, off)
+    let sign = if (bits >> 31) != 0 { -1.0 } else { 1.0 }
+    let exp = ((bits >> 23) & 0xFF).to_i32()
+    let mant = (bits & 0x7FFFFF).to_f64()
+    if exp == 255 {
+        return 0.0
+    }
+    if exp == 0 {
+        if mant == 0.0 { return 0.0 }
+        // Subnormal: mant * 2^-149
+        return sign * (mant / 8388608.0) * std.f64.pow(2.0, -126.0)
+    }
+    let frac = 1.0 + mant / 8388608.0
+    sign * frac * std.f64.pow(2.0, (exp - 127).to_f64())
+}
+
+/// Loads an `.adraw` byte slice into `rp` and `ghost.cur_points` (zero external dependencies).
+pub fn adraw_parse_into(bytes: [u8], mut rp: ResultsPlus, mut ghost: GhostReplay) -> bool {
+    if bytes.len() < 64 {
+        return false
+    }
+    if bytes[0] != 65 || bytes[1] != 68 || bytes[2] != 82 || bytes[3] != 49 {
+        return false
+    }
+    let version = le_u32(bytes, 4)
+    if version != 1 {
+        return false
+    }
+    let count = le_u32(bytes, 8).to_u64()
+    let needed = 64 + count * 40
+    if count == 0 || bytes.len() < needed {
+        return false
+    }
+
+    let scen_idx = le_u32(bytes, 16).to_i32()
+    let dpi = adraw_f32_le(bytes, 24)
+    let cm360 = adraw_f32_le(bytes, 32)
+    let vfov = adraw_f32_le(bytes, 36)
+    let reserved = le_u32(bytes, 60)
+    let diff: i32 = if ((reserved >> 8) & 0xFF) == 0xD1 {
+        let d = (reserved & 0xFF).to_i32()
+        if d >= 0 && d <= 2 { d } else { 1 }
+    } else {
+        1
+    }
+    let slug = "${scenario_name(scen_idx)}[${difficulty_name(diff)}]"
+    let ctx = rp_make_context_key(slug, cm360, dpi, vfov)
+    rp_reset(mut rp, ctx)
+    ghost_reset_current(mut ghost)
+
+    let t0_ns = le_u64(bytes, 64)
+    let is_static = scen_idx == SCENARIO_STATIC
+    let is_switch = scen_idx == SCENARIO_SWITCH
+    let prev_shot_ns = t0_ns
+    let prev_cam_yaw = adraw_f32_le(bytes, 80)
+    let prev_cam_pitch = adraw_f32_le(bytes, 84)
+    let prev_shot_yaw = prev_cam_yaw
+    let prev_shot_pitch = prev_cam_pitch
+    let prev_spd_ns = t0_ns
+    let prev_spd_yaw = prev_cam_yaw
+    let prev_spd_pitch = prev_cam_pitch
+    let last_spd: f64 = 0.0
+    let prev_tick_ns = t0_ns
+    let ghost_stride: u64 = if count > GHOST_MAX_POINTS { (count + GHOST_MAX_POINTS - 1) / GHOST_MAX_POINTS } else { 1 }
+
+    let i: u64 = 0
+    while i < count {
+        let off = 64 + i * 40
+        let t_ns = le_u64(bytes, off)
+        let cam_yaw = adraw_f32_le(bytes, off + 16)
+        let cam_pitch = adraw_f32_le(bytes, off + 20)
+        let tgt_yaw = adraw_f32_le(bytes, off + 24)
+        let tgt_pitch = adraw_f32_le(bytes, off + 28)
+        let flags = le_u32(bytes, off + 32)
+        let t_ms = if t_ns >= t0_ns { (t_ns - t0_ns).to_f64() / 1000000.0 } else { 0.0 }
+
+        if (i % ghost_stride == 0 || i + 1 == count) && ghost.cur_points.len() < GHOST_MAX_POINTS {
+            ghost.cur_points.push(GhostPoint {
+                t_ms: t_ms,
+                cam_yaw: cam_yaw,
+                cam_pitch: cam_pitch,
+                tgt_yaw: tgt_yaw,
+                tgt_pitch: tgt_pitch,
+                flags: flags.to_i32(),
+            })
+        }
+
+        // Guard batched sub-50us QPC timestamps when estimating camera angular speed.
+        if t_ns > prev_spd_ns {
+            let dt_ns = t_ns - prev_spd_ns
+            if dt_ns >= 50000 {
+                let dt_s = dt_ns.to_f64() / 1000000000.0
+                last_spd = std.f64.hypot(cam_yaw - prev_spd_yaw, cam_pitch - prev_spd_pitch) / dt_s
+                prev_spd_ns = t_ns
+                prev_spd_yaw = cam_yaw
+                prev_spd_pitch = cam_pitch
+            }
+        }
+
+        if is_static {
+            if (flags & 2) != 0 {
+                let hit = (flags & 4) != 0
+                let rt_ms = if t_ns >= prev_shot_ns { (t_ns - prev_shot_ns).to_f64() / 1000000.0 } else { 0.0 }
+                let dy = tgt_yaw - prev_shot_yaw
+                let dp = tgt_pitch - prev_shot_pitch
+                let along_err = cam_yaw - tgt_yaw
+                let cross_err = cam_pitch - tgt_pitch
+                rp_record_shot(mut rp, t_ms, dy, dp, rt_ms, along_err, along_err, cross_err, last_spd, 0.0, hit)
+                prev_shot_ns = t_ns
+                prev_shot_yaw = cam_yaw
+                prev_shot_pitch = cam_pitch
+            }
+        } else {
+            let dt_ms = if t_ns >= prev_tick_ns { (t_ns - prev_tick_ns).to_f64() / 1000000.0 } else { 0.0 }
+            let on_tgt = (flags & 4) != 0
+            let err_d = std.f64.hypot(cam_yaw - tgt_yaw, cam_pitch - tgt_pitch)
+            let dps = if is_switch && on_tgt && (flags & 1) != 0 { 340.0 } else { 0.0 }
+            rp_record_tracking_tick(mut rp, on_tgt, err_d, 1.8, cam_yaw - tgt_yaw, dt_ms, dps)
+            prev_tick_ns = t_ns
+        }
+        i += 1
+    }
+    true
+}
+
+/// Reads `path` from disk and hydrates `rp` + `ghost.cur_points`.
+pub fn adraw_load_file_into(path: str, mut rp: ResultsPlus, mut ghost: GhostReplay) -> bool needs { std.sys.Fs } {
+    let raw = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        }
+    }
+    adraw_parse_into(raw.view_of(), mut rp, mut ghost)
+}

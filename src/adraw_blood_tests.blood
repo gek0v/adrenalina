@@ -1,0 +1,89 @@
+namespace adrenalina
+
+priv fn push_u32_le(mut b: Vec<u8>, v: u32) {
+    b.push((v & 0xFF).to_u8())
+    b.push(((v >> 8) & 0xFF).to_u8())
+    b.push(((v >> 16) & 0xFF).to_u8())
+    b.push(((v >> 24) & 0xFF).to_u8())
+}
+
+priv fn push_u64_le(mut b: Vec<u8>, v: u64) {
+    push_u32_le(mut b, (v & 0xFFFFFFFF).to_u32())
+    push_u32_le(mut b, (v >> 32).to_u32())
+}
+
+test "adraw_f32_le decodes zero one negative and fractional floats" {
+    let b: Vec<u8> = []
+    push_u32_le(mut b, 0x00000000) // 0.0
+    push_u32_le(mut b, 0x3F800000) // 1.0
+    push_u32_le(mut b, 0xC0200000) // -2.5
+    push_u32_le(mut b, 0x4208199A) // ~34.025
+    assert std.f64.abs(adraw_f32_le(b.view_of(), 0) - 0.0) < 0.0001
+    assert std.f64.abs(adraw_f32_le(b.view_of(), 4) - 1.0) < 0.0001
+    assert std.f64.abs(adraw_f32_le(b.view_of(), 8) + 2.5) < 0.0001
+    assert std.f64.abs(adraw_f32_le(b.view_of(), 12) - 34.025) < 0.01
+}
+
+test "adraw_parse_into decodes static ADR1 header and shot trials" {
+    let b: Vec<u8> = []
+    // Header (64 bytes): ADR1, version=1, count=2, overflows=0, scen=0, game=0
+    b.push(65)
+    b.push(68)
+    b.push(82)
+    b.push(49)
+    push_u32_le(mut b, 1) // version
+    push_u32_le(mut b, 2) // count
+    push_u32_le(mut b, 0) // overflows
+    push_u32_le(mut b, 0) // scenario_idx = static
+    push_u32_le(mut b, 0) // game_idx
+    push_u32_le(mut b, 0x44C80000) // dpi = 1600.0
+    push_u32_le(mut b, 0x3E75C28F) // sens = 0.24
+    push_u32_le(mut b, 0x42080000) // cm360 = 34.0
+    push_u32_le(mut b, 0x428D0000) // vfov = 70.5
+    push_u32_le(mut b, 60) // duration
+    push_u32_le(mut b, 100) // score
+    push_u32_le(mut b, 1) // hits
+    push_u32_le(mut b, 0) // misses
+    push_u32_le(mut b, 0x42C80000) // acc = 100.0
+    push_u32_le(mut b, 0x0000D102) // reserved: diff=2 (HARD)
+    assert b.len() == 64
+
+    // Sample 0: t=0, cam=(0,0), tgt=(5,0), flags=0
+    push_u64_le(mut b, 0)
+    push_u32_le(mut b, 0) // dx
+    push_u32_le(mut b, 0) // dy
+    push_u32_le(mut b, 0) // cam_yaw
+    push_u32_le(mut b, 0) // cam_pitch
+    push_u32_le(mut b, 0x40A00000) // tgt_yaw = 5.0
+    push_u32_le(mut b, 0) // tgt_pitch
+    push_u32_le(mut b, 0) // flags
+    push_u32_le(mut b, 0) // pad
+
+    // Sample 1: t=250ms, cam=(5,0), tgt=(5,0), flags=6 (shot + hit)
+    push_u64_le(mut b, 250000000)
+    push_u32_le(mut b, 10)
+    push_u32_le(mut b, 0)
+    push_u32_le(mut b, 0x40A00000) // cam_yaw = 5.0
+    push_u32_le(mut b, 0)
+    push_u32_le(mut b, 0x40A00000) // tgt_yaw = 5.0
+    push_u32_le(mut b, 0)
+    push_u32_le(mut b, 6) // bit1 + bit2
+    push_u32_le(mut b, 0)
+    assert b.len() == 144
+
+    let rp = rp_new()
+    let g = ghost_new()
+    assert adraw_parse_into(b.view_of(), mut rp, mut g)
+    assert rp.trials.len() == 1
+    assert rp.max_streak == 1
+    assert g.cur_points.len() == 2
+    assert rp.context_key.contains("HARD")
+    assert rp.context_key.contains("cm=34.0")
+}
+
+test "adraw_parse_into rejects invalid magic and truncated input" {
+    let rp = rp_new()
+    let g = ghost_new()
+    let bad: Vec<u8> = [0, 1, 2, 3]
+    assert !adraw_parse_into(bad.view_of(), mut rp, mut g)
+}

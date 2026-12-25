@@ -47,6 +47,11 @@ pub fn history_diff_pill_rect(p: UiRect, pos: i32) -> UiRect {
     UiRect { x: p.x + 566.0 + pos.to_f64() * 40.0, y: p.y + 210.0, w: 36.0, h: 18.0 }
 }
 
+pub fn history_row_rect(p: UiRect, row_idx: i32) -> UiRect {
+    let ty = p.y + 312.0
+    UiRect { x: p.x + 28.0, y: ty + 24.0 + row_idx.to_f64() * 17.5, w: 704.0, h: 17.0 }
+}
+
 pub fn history_filter_pill_rect(p: UiRect, pos: i32) -> UiRect {
     let bw = 136.0
     let gap = 8.0
@@ -165,6 +170,7 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
     host_draw_str((tx + 396.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "TTK/RMSE")
     host_draw_str((tx + 484.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "KPM")
     host_draw_str((tx + 540.0).to_f32(), (ty + 8.0).to_f32(), 1.0, ar, ag, ab, 1.0, "CM/360")
+    host_draw_str((tx + 616.0).to_f32(), (ty + 8.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "CLICK->R+")
     AdHost.draw_rect((tx + 8.0).to_f32(), (ty + 20.0).to_f32(), (tw - 16.0).to_f32(), 1.0, 0.18, 0.28, 0.38, 0.90)
 
     let tbl = history_recent_mode(rows, filter_idx, diff_filter, 7)
@@ -198,5 +204,6 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
         host_draw_str((tx + 396.0).to_f32(), ry.to_f32(), 1.0, 0.82, 0.90, 0.98, 1.0, metric2)
         host_draw_str((tx + 484.0).to_f32(), ry.to_f32(), 1.0, 0.78, 0.88, 0.98, 1.0, "${format_fixed(rec.kpm, 0)}")
         host_draw_str((tx + 540.0).to_f32(), ry.to_f32(), 1.0, 0.64, 0.78, 0.90, 1.0, "${format_fixed(rec.cm360, 1)}cm")
+        host_draw_str((tx + 632.0).to_f32(), ry.to_f32(), 1.0, ar, ag, ab, 0.90, "[R+]")
     }
 }

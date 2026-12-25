@@ -2,6 +2,7 @@ namespace adrenalina
 
 pub struct SessionRecord {
     pub timestamp: str
+    pub file: str
     pub scenario_idx: i32
     pub game_idx: i32
     pub cm360: f64
@@ -33,6 +34,7 @@ pub struct HistoryStats {
 priv fn hist_clone_record(r: SessionRecord) -> SessionRecord {
     SessionRecord {
         timestamp: r.timestamp.clone(),
+        file: r.file.clone(),
         scenario_idx: r.scenario_idx,
         game_idx: r.game_idx,
         cm360: r.cm360,
@@ -97,6 +99,7 @@ priv fn hist_parse_row(line: str) -> Option<SessionRecord> {
     }
     .Some(SessionRecord {
         timestamp: ts,
+        file: cols[1].trim(),
         scenario_idx: scenario_idx,
         game_idx: game_idx,
         cm360: cm360,

@@ -393,6 +393,23 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
                 dyn_set_radius(mut dyn_scen, cfg.target_radius)
             } else if act == ACT_OPEN_COACH {
                 extras_load_assets(mut ex, cfg.scenario_idx)
+            } else if act == ACT_OPEN_HIST_RESULTS {
+                let tbl = history_recent_mode(history_rows, menu.history_filter, menu.history_diff, 7)
+                let ri = menu.history_row_click
+                if ri >= 0 && ri.to_u64() < tbl.len() {
+                    let rec = tbl[tbl.len() - 1 - ri.to_u64()]
+                    let fpath = "data/sessions/${rec.file}"
+                    pathing_reset(mut ex.pathing)
+                    if adraw_load_file_into(fpath, mut ex.rp, mut ex.ghost) {
+                        ex.ghost_view_pb = false
+                        ex.ghost.play_ms = 0.0
+                        ex.ghost.playing = false
+                        menu.overlay_mode = OVERLAY_RESULTS_PLUS
+                    } else {
+                        ex.toast_msg = "Missing .adraw: ${rec.file}"
+                        ex.toast_ms = 2200.0
+                    }
+                }
             } else if act == ACT_QUIT {
                 running = false
             }
