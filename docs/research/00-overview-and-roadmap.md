@@ -84,6 +84,11 @@ flowchart LR
 - **Inferencia local exportada (ONNX INT8):** cuantizada para ejecutarse entre rondas o en offline (cero red y cero impacto en el frame loop).
 - **Ghost replay / comparador de trayectorias:** superposición visual 2D/3D de intentos frente a PB o trayectoria ideal.
 
+### Fase 10 (Backlog Futuro) — Modo Duelo Zero-Server (Asíncrono + Direct P2P)
+- **Nivel A — Duelo asíncrono por *seed* determinista (cero red):** ambos jugadores corren exactamente los mismos spawns con `(map_id + hash, seed, difficulty)` y comparten un reto corto (`.aduel` / código pegable con score, TTK y `ghost` compacto); el rival juega en tiempo real contra el *ghost* del oponente (mira + barra de score/delta en vivo).
+- **Nivel B — Duelo en vivo *Direct P2P / LAN* (sin servidores propios):** shim WinSock2 UDP mínimo enviando solo paquetes ligeros de estado (`~24 B @ 30–60 Hz`: `t_ms, score, cam_yaw, cam_pitch, target_id, hit_event`) con *hitreg* local sobre la misma `seed` (cero lag en tu input). Funciona directo en LAN o sobre malla privada tipo Tailscale/ZeroTier, con intercambio manual de código de sesión si se juega por internet.
+- **Invariante:** mantiene `adrenalina` 100% *local-first* (sin cuentas, sin matchmaking, sin servidores dedicados ni costes de hosting).
+
 ---
 
 ## Alcance Explícitamente Excluido (por Decisión de Producto)
