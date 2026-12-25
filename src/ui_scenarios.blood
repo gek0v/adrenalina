@@ -1,0 +1,133 @@
+namespace adrenalina
+
+priv fn pillar_accent(idx: i32) -> (f32, f32, f32) {
+    match idx {
+        0 => (0.22, 0.84, 1.00)
+        1 => (0.28, 0.96, 0.62)
+        2 => (1.00, 0.72, 0.22)
+        _ => (0.96, 0.34, 0.86)
+    }
+}
+
+pub fn draw_tab3_scenarios(cfg: AppConfig, p: UiRect) needs { AdHost } {
+    host_draw_str((p.x + 24.0).to_f32(), (p.y + 111.0).to_f32(), 1.0, 0.60, 0.72, 0.85, 1.0, "SELECT SCENARIO (OR PRESS F3 IN-GAME TO CYCLE) - AUTO-LOGS TO data/sessions/")
+    for i in 0..4 {
+        let idx = i.to_i32()
+        let r = menu_scenario_card_rect(p, idx)
+        let active = cfg.scenario_idx == idx
+        let (ar, ag, ab) = pillar_accent(idx)
+
+        let bg_r: f32 = if active { 0.08 } else { 0.10 }
+        let bg_g: f32 = if active { 0.13 } else { 0.12 }
+        let bg_b: f32 = if active { 0.19 } else { 0.16 }
+        AdHost.draw_rect(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), bg_r, bg_g, bg_b, 0.97)
+        let bdr_w: f32 = if active { 2.5 } else { 1.2 }
+        let br: f32 = if active { ar } else { 0.22 }
+        let bg: f32 = if active { ag } else { 0.29 }
+        let bb: f32 = if active { ab } else { 0.38 }
+        AdHost.draw_rect_border(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), bdr_w, br, bg, bb, 0.96)
+
+        // Pillar badge top-left
+        let pillar = scenario_pillar(idx)
+        AdHost.draw_rect((r.x + 14.0).to_f32(), (r.y + 14.0).to_f32(), 96.0, 22.0, ar * 0.18, ag * 0.18, ab * 0.18, 1.0)
+        AdHost.draw_rect_border((r.x + 14.0).to_f32(), (r.y + 14.0).to_f32(), 96.0, 22.0, 1.0, ar, ag, ab, 0.95)
+        let ptw = pillar.len().to_f64() * 8.0
+        host_draw_str((r.x + 14.0 + (96.0 - ptw) * 0.5).to_f32(), (r.y + 21.0).to_f32(), 1.0, ar, ag, ab, 1.0, pillar)
+
+        // Active status pill top-right
+        if active {
+            host_draw_str((r.x + r.w - 64.0).to_f32(), (r.y + 21.0).to_f32(), 1.0, 0.38, 0.96, 0.65, 1.0, "ACTIVE")
+        }
+
+        // Title & 1-line description
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 48.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, scenario_full_name(idx))
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 74.0).to_f32(), 1.0, 0.68, 0.78, 0.88, 1.0, scenario_desc(idx))
+
+        // Best score & PLAY footer
+        let best = config_best_for(cfg, idx)
+        host_draw_str((r.x + 14.0).to_f32(), (r.y + 120.0).to_f32(), 1.0, 0.58, 0.72, 0.86, 1.0, "BEST: $best")
+        let cta = if active { "RESUME >" } else { "PLAY >" }
+        AdHost.draw_rect((r.x + r.w - 110.0).to_f32(), (r.y + 110.0).to_f32(), 96.0, 28.0, ar * 0.25, ag * 0.25, ab * 0.25, 0.96)
+        AdHost.draw_rect_border((r.x + r.w - 110.0).to_f32(), (r.y + 110.0).to_f32(), 96.0, 28.0, 1.0, ar, ag, ab, 0.95)
+        let cw = cta.len().to_f64() * 8.0
+        host_draw_str((r.x + r.w - 110.0 + (96.0 - cw) * 0.5).to_f32(), (r.y + 120.0).to_f32(), 1.0, 0.96, 0.99, 1.0, 1.0, cta)
+    }
+}
+
+pub fn draw_dyn_hud_stats(dyn_scen: DynamicScenario, px: f64, py: f64) needs { AdHost } {
+    let rem = dyn_time_remaining_s(dyn_scen)
+    let time_str = "${format_fixed(rem, 1)}s"
+    let score_str = "${dyn_scen.score}"
+    host_draw_str((px + 18.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "TIME")
+    host_draw_str((px + 18.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, time_str)
+    host_draw_str((px + 132.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "SCORE")
+    host_draw_str((px + 132.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.25, 0.86, 1.0, 1.0, score_str)
+
+    if dyn_scen.kind == SCENARIO_SWITCH {
+        let ttk_str = if dyn_scen.kills == 0 { "--" } else { "${format_fixed(dyn_scen.avg_ttk_ms, 0)}" }
+        host_draw_str((px + 258.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "KILLS")
+        host_draw_str((px + 258.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, "${dyn_scen.kills}")
+        host_draw_str((px + 356.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "TTK (MS)")
+        host_draw_str((px + 356.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.45, 0.95, 0.65, 1.0, ttk_str)
+    } else {
+        let tot = dyn_tot_pct(dyn_scen)
+        let rmse = dyn_rmse_deg(dyn_scen)
+        let tot_str = if dyn_scen.active_fire_ns == 0 { "--" } else { "${format_fixed(tot, 1)}%" }
+        let rmse_str = if dyn_scen.err_samples == 0 { "--" } else { "${format_fixed(rmse, 1)}" }
+        host_draw_str((px + 258.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "TOT")
+        host_draw_str((px + 258.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, tot_str)
+        host_draw_str((px + 356.0).to_f32(), (py + 7.0).to_f32(), 1.25, 0.56, 0.68, 0.80, 1.0, "RMSE DEG")
+        host_draw_str((px + 356.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.45, 0.95, 0.65, 1.0, rmse_str)
+    }
+}
+
+pub fn draw_round_summary(
+    cfg: AppConfig,
+    scen: StaticScenario,
+    dyn_scen: DynamicScenario,
+    saved_id: i32,
+    sw: f64,
+    sh: f64
+) needs { AdHost } {
+    let rw: f64 = 480.0
+    let rh: f64 = 248.0
+    let rx = (sw - rw) * 0.5
+    let ry = (sh - rh) * 0.5
+    AdHost.draw_rect(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 0.06, 0.08, 0.11, 0.95)
+    AdHost.draw_rect_border(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 2.0, 0.22, 0.82, 0.98, 1.0)
+    host_draw_str((rx + 28.0).to_f32(), (ry + 18.0).to_f32(), 1.75, 0.30, 0.90, 1.0, 1.0, "ROUND DONE - ${scenario_name(cfg.scenario_idx)}")
+    let best = config_best_for(cfg, cfg.scenario_idx)
+
+    if cfg.scenario_idx == SCENARIO_STATIC {
+        let acc = static_accuracy_pct(scen)
+        let kpm = static_kpm(scen)
+        let tip = coach_tip_static(acc, scen.avg_overshoot_deg, scen.avg_ttk_ms)
+        host_draw_str((rx + 28.0).to_f32(), (ry + 62.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "SCORE: ${scen.score}   BEST: $best")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "HITS: ${scen.hits}   MISS: ${scen.misses}   ACC: ${format_fixed(acc, 1)}%")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TTK: ${format_fixed(scen.avg_ttk_ms, 0)} ms   OVER: ${format_fixed(scen.avg_overshoot_deg, 2)} deg")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "KPM: ${format_fixed(kpm, 1)}   STREAK: ${scen.max_streak}")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+    } else if cfg.scenario_idx == SCENARIO_SWITCH {
+        let kpm = dyn_kpm(dyn_scen)
+        let tip = coach_tip_switch(kpm, dyn_scen.avg_ttk_ms, dyn_scen.avg_overshoot_deg)
+        host_draw_str((rx + 28.0).to_f32(), (ry + 62.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "SCORE: ${dyn_scen.score}   BEST: $best")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "KILLS: ${dyn_scen.kills}   KPM: ${format_fixed(kpm, 1)}")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "AVG TTK: ${format_fixed(dyn_scen.avg_ttk_ms, 0)} ms")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "OVER: ${format_fixed(dyn_scen.avg_overshoot_deg, 2)} deg")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+    } else {
+        let tot = dyn_tot_pct(dyn_scen)
+        let rmse = dyn_rmse_deg(dyn_scen)
+        let lag = dyn_lag_deg(dyn_scen)
+        let tip = coach_tip_tracking(cfg.scenario_idx, tot, rmse, lag)
+        host_draw_str((rx + 28.0).to_f32(), (ry + 62.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, "SCORE: ${dyn_scen.score}   BEST: $best")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 88.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TIME ON TARGET: ${format_fixed(tot, 1)}%")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 114.0).to_f32(), 1.25, 0.85, 0.92, 0.98, 1.0, "TRACKING RMSE: ${format_fixed(rmse, 2)} deg")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 140.0).to_f32(), 1.25, 0.72, 0.86, 0.96, 1.0, "LAG BIAS: ${format_fixed(lag, 2)} deg")
+        host_draw_str((rx + 28.0).to_f32(), (ry + 174.0).to_f32(), 1.0, 1.0, 0.82, 0.34, 1.0, "COACH: $tip")
+    }
+
+    let telem_line = if saved_id > 0 { "Telemetry saved: session #$saved_id (data/sessions/)" } else { "Telemetry: waiting for samples" }
+    host_draw_str((rx + 28.0).to_f32(), (ry + 196.0).to_f32(), 1.0, 0.56, 0.72, 0.82, 1.0, telem_line)
+    host_draw_str((rx + 98.0).to_f32(), (ry + 220.0).to_f32(), 1.25, 0.35, 0.92, 0.68, 1.0, "R/ENTER: RESTART   F3: NEXT MAP")
+}

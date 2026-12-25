@@ -1,0 +1,523 @@
+namespace adrenalina
+
+pub const SCENARIO_STATIC: i32 = 0
+pub const SCENARIO_SMOOTH: i32 = 1
+pub const SCENARIO_REACTIVE: i32 = 2
+pub const SCENARIO_SWITCH: i32 = 3
+pub const SCENARIO_COUNT: i32 = 4
+
+const SWITCH_BOT_COUNT: u64 = 4
+const SWITCH_DPS: f64 = 340.0
+const MAX_STEP_NS: u64 = 50000000
+const MAX_STEP_S: f64 = 0.05
+const SCORE_TICK_NS: u64 = 10000000
+const DEFAULT_SEED: u64 = 0xA5A5F0F012345678
+
+pub fn scenario_name(idx: i32) -> str {
+    match idx { 1 => "Smoothbot", 2 => "Reactive", 3 => "PatTS", _ => "1w6ts" }
+}
+
+pub fn scenario_full_name(idx: i32) -> str {
+    match idx { 1 => "Smooth Tracking (Smoothbot)", 2 => "Reactive Tracking (Strafes)", 3 => "Target Switching (PatTS)", _ => "Static Clicking (1w6ts)" }
+}
+
+pub fn scenario_pillar(idx: i32) -> str {
+    match idx { 1 => "SMOOTH", 2 => "REACTIVE", 3 => "SWITCH", _ => "STATIC" }
+}
+
+pub fn scenario_desc(idx: i32) -> str {
+    match idx { 1 => "Smooth arcs. Low-jitter tracking.", 2 => "Fast strafes & sharp reversals.", 3 => "4 strafing bots. Flick & track.", _ => "6 static targets. Flick & confirm." }
+}
+
+pub fn scenario_slug(idx: i32) -> str {
+    match idx { 1 => "smooth", 2 => "reactive", 3 => "switch", _ => "static" }
+}
+
+@derive(Copy)
+pub struct DynBot {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub vx: f64
+    pub vy: f64
+    pub radius: f64
+    pub hp: f64
+    pub max_hp: f64
+    pub active: bool
+    pub on_target: bool
+    pub hit_flash: f64
+    pub switch_timer_s: f64
+    pub phase: f64
+    pub id: u64
+}
+
+pub struct DynamicScenario {
+    pub kind: i32
+    pub bots: Vec<DynBot>
+    pub cam_yaw_deg: f64
+    pub cam_pitch_deg: f64
+    pub round_duration_s: i32
+    pub elapsed_ns: u64
+    pub running: bool
+    pub finished: bool
+    pub score: i32
+    pub kills: i32
+    pub switches: i32
+    pub tracked_ns: u64
+    pub active_fire_ns: u64
+    pub err_sq_sum: f64
+    pub err_samples: u64
+    pub lag_bias_sum: f64
+    pub avg_ttk_ms: f64
+    pub avg_overshoot_deg: f64
+    pub last_kill_ns: u64
+    pub last_target_pos: AngPos
+    pub was_on_target: bool
+    pub rng_state: u64
+    pub next_id: u64
+    pub base_radius: f64
+}
+
+/// Converts a dynamic bot into the shared `Target` representation.
+pub fn dyn_bot_to_target(b: DynBot) -> Target {
+    Target { x: b.x, y: b.y, z: b.z, radius: b.radius, active: b.active, spawn_ns: 0, hit_flash: b.hit_flash, id: b.id }
+}
+
+@overflow(wrap)
+fn dyn_rng_next_u64(mut s: DynamicScenario) -> u64 {
+    let x = if s.rng_state == 0 { 0x9E3779B97F4A7C15 } else { s.rng_state }
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    s.rng_state = x
+    x * 0x2545F4914F6CDD1D
+}
+
+fn dyn_rng_unit_f64(mut s: DynamicScenario) -> f64 {
+    (dyn_rng_next_u64(mut s) >> 11).to_f64() / 9007199254740992.0
+}
+
+fn dyn_normalize_kind(kind: i32) -> i32 {
+    if kind == SCENARIO_REACTIVE || kind == SCENARIO_SWITCH { kind } else { SCENARIO_SMOOTH }
+}
+
+fn dyn_sanitize_base_radius(radius: f64) -> f64 {
+    if !std.f64.is_finite(radius) { 0.55 } else { std.f64.clamp(radius, 0.25, 1.25) }
+}
+
+fn dyn_effective_radius(kind: i32, base_radius: f64) -> f64 {
+    let r = dyn_sanitize_base_radius(base_radius)
+    match kind { 2 => std.f64.clamp(r * 1.05, 0.30, 1.25), 3 => std.f64.clamp(r * 1.25, 0.45, 1.40), _ => std.f64.clamp(r * 1.15, 0.35, 1.35) }
+}
+
+fn dyn_wrap_yaw_deg(yaw: f64) -> f64 {
+    let y = yaw
+    while y > 180.0 { y -= 360.0 }
+    while y < -180.0 { y += 360.0 }
+    y
+}
+
+fn dyn_dir_to_ang(x: f64, y: f64, z: f64) -> AngPos {
+    AngPos { yaw: rad_to_deg(std.f64.atan2(x, z)), pitch: rad_to_deg(std.f64.atan2(y, std.f64.hypot(x, z))) }
+}
+
+fn dyn_has_overlap(bots: [DynBot], skip_idx: u64, x: f64, y: f64, min_sep: f64) -> bool {
+    let min_sq = min_sep * min_sep
+    for i in 0..bots.len() {
+        if i == skip_idx || !bots[i].active { continue }
+        let dx = x - bots[i].x
+        let dy = y - bots[i].y
+        if dx * dx + dy * dy < min_sq { return true }
+    }
+    false
+}
+
+fn dyn_pick_switch_spawn(mut s: DynamicScenario, skip_idx: u64, r: f64) -> (f64, f64) {
+    let margin = r + 0.90
+    let half_w = std.f64.max(WALL_WIDTH * 0.5 - margin, 1.2)
+    let half_h = std.f64.max(WALL_HEIGHT * 0.5 - margin, 1.0)
+    let min_sep = r * 2.40
+    for _ in 0..48 {
+        let u = dyn_rng_unit_f64(mut s)
+        let v = dyn_rng_unit_f64(mut s)
+        let x = (u * 2.0 - 1.0) * half_w
+        let y = (v * 2.0 - 1.0) * half_h
+        if !dyn_has_overlap(s.bots, skip_idx, x, y, min_sep) {
+            return (x, y)
+        }
+    }
+    let slot = (skip_idx + s.next_id) % SWITCH_BOT_COUNT
+    let col = slot.to_f64() - 1.5
+    let row = if (slot % 2) == 0 { -0.5 } else { 0.5 }
+    (col * (half_w * 0.55), row * (half_h * 0.55))
+}
+
+fn dyn_spawn_switch_bot(mut s: DynamicScenario, idx: u64, flash: f64, r: f64, use_grid: bool) {
+    let half_w = std.f64.max(WALL_WIDTH * 0.5 - (r + 0.90), 1.2)
+    let half_h = std.f64.max(WALL_HEIGHT * 0.5 - (r + 0.90), 1.0)
+    let (x, y) = if use_grid {
+        let col = idx.to_f64() - 1.5
+        let row = if (idx % 2) == 0 { -0.5 } else { 0.5 }
+        (col * (half_w * 0.58), row * (half_h * 0.55))
+    } else {
+        dyn_pick_switch_spawn(mut s, idx, r)
+    }
+    let speed = 2.2 + 2.0 * dyn_rng_unit_f64(mut s)
+    let dir = if (idx + s.next_id) % 2 == 0 { 1.0 } else { -1.0 }
+    let id = s.next_id
+    s.next_id += 1
+    let bot = DynBot {
+        x: x, y: y, z: WALL_DIST, vx: speed * dir, vy: 0.0, radius: r,
+        hp: 100.0, max_hp: 100.0, active: true, on_target: false,
+        hit_flash: flash, switch_timer_s: 0.0, phase: dyn_rng_unit_f64(mut s) * 6.2831853, id: id,
+    }
+    if idx < s.bots.len() { s.bots[idx] = bot } else { s.bots.push(bot) }
+}
+
+pub fn dyn_new(kind: i32, seed: u64, duration_s: i32, radius: f64) -> DynamicScenario {
+    let k = dyn_normalize_kind(kind)
+    let dur = if duration_s <= 0 { 60 } else { duration_s }
+    let base_r = dyn_sanitize_base_radius(radius)
+    let s = DynamicScenario {
+        kind: k, bots: Vec.with_capacity(SWITCH_BOT_COUNT),
+        cam_yaw_deg: 0.0, cam_pitch_deg: 0.0, round_duration_s: dur, elapsed_ns: 0,
+        running: false, finished: false, score: 0, kills: 0, switches: 0,
+        tracked_ns: 0, active_fire_ns: 0, err_sq_sum: 0.0, err_samples: 0,
+        lag_bias_sum: 0.0, avg_ttk_ms: 0.0, avg_overshoot_deg: 0.0, last_kill_ns: 0,
+        last_target_pos: AngPos { yaw: 0.0, pitch: 0.0 }, was_on_target: false,
+        rng_state: if seed == 0 { DEFAULT_SEED } else { seed }, next_id: 1, base_radius: base_r,
+    }
+    dyn_reset(mut s, k, dur, base_r, 0)
+    s
+}
+
+pub fn dyn_reset(mut s: DynamicScenario, kind: i32, duration_s: i32, radius: f64, now_ns: u64) {
+    let k = dyn_normalize_kind(kind)
+    let base_r = dyn_sanitize_base_radius(radius)
+    let r = dyn_effective_radius(k, base_r)
+    s.kind = k
+    s.base_radius = base_r
+    s.round_duration_s = if duration_s <= 0 { 60 } else { duration_s }
+    s.cam_yaw_deg = 0.0
+    s.cam_pitch_deg = 0.0
+    s.elapsed_ns = 0
+    s.running = false
+    s.finished = false
+    s.score = 0
+    s.kills = 0
+    s.switches = 0
+    s.tracked_ns = 0
+    s.active_fire_ns = 0
+    s.err_sq_sum = 0.0
+    s.err_samples = 0
+    s.lag_bias_sum = 0.0
+    s.avg_ttk_ms = 0.0
+    s.avg_overshoot_deg = 0.0
+    s.last_kill_ns = now_ns
+    s.last_target_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    s.was_on_target = false
+    if s.rng_state == 0 { s.rng_state = DEFAULT_SEED }
+    s.bots.clear()
+    if k == SCENARIO_SWITCH {
+        for i in 0..SWITCH_BOT_COUNT { dyn_spawn_switch_bot(mut s, i, 0.0, r, true) }
+        return
+    }
+    let id = s.next_id
+    s.next_id += 1
+    let init_vx = if k == SCENARIO_REACTIVE { 7.5 } else { 4.2 }
+    let init_timer = if k == SCENARIO_REACTIVE { 0.28 + 0.57 * dyn_rng_unit_f64(mut s) } else { 2.0 }
+    s.bots.push(DynBot {
+        x: 0.0, y: 0.0, z: WALL_DIST, vx: init_vx, vy: 0.0, radius: r,
+        hp: 100.0, max_hp: 100.0, active: true, on_target: false,
+        hit_flash: 0.0, switch_timer_s: init_timer, phase: 0.0, id: id,
+    })
+}
+
+pub fn dyn_set_radius(mut s: DynamicScenario, radius: f64) {
+    let base_r = dyn_sanitize_base_radius(radius)
+    let r = dyn_effective_radius(s.kind, base_r)
+    s.base_radius = base_r
+    for b in mut s.bots {
+        b.radius = r
+    }
+}
+
+pub fn dyn_apply_look(mut s: DynamicScenario, dyaw_deg: f64, dpitch_deg: f64) {
+    if std.f64.is_finite(dyaw_deg) {
+        s.cam_yaw_deg = dyn_wrap_yaw_deg(s.cam_yaw_deg + dyaw_deg)
+    }
+    if std.f64.is_finite(dpitch_deg) {
+        s.cam_pitch_deg = std.f64.clamp(s.cam_pitch_deg + dpitch_deg, -85.0, 85.0)
+    }
+}
+
+fn dyn_find_ray_hit(bots: [DynBot], dx: f64, dy: f64, dz: f64) -> Option<u64> {
+    let best_idx: u64 = 0
+    let best_t: f64 = 1000000000.0
+    let found = false
+    for i in 0..bots.len() {
+        let b = bots[i]
+        if !b.active {
+            continue
+        }
+        let proj = b.x * dx + b.y * dy + b.z * dz
+        if proj <= 0.0 {
+            continue
+        }
+        let c_sq = b.x * b.x + b.y * b.y + b.z * b.z
+        let disc = proj * proj - (c_sq - b.radius * b.radius)
+        if disc >= 0.0 {
+            let hit_t = proj - std.f64.sqrt(disc)
+            if hit_t >= 0.0 && hit_t < best_t {
+                best_t = hit_t
+                best_idx = i
+                found = true
+            }
+        }
+    }
+    if found {
+        .Some(best_idx)
+    } else {
+        .None
+    }
+}
+
+fn dyn_repel_axis(pos: f64, vel: f64, half: f64, repel: f64, strength: f64, dt_s: f64) -> (f64, f64) {
+    let p = pos
+    let v = vel
+    if p > half - repel && v > 0.0 {
+        v -= ((p - (half - repel)) / repel) * strength * dt_s
+    } else if p < -half + repel && v < 0.0 {
+        v += (((-half + repel) - p) / repel) * strength * dt_s
+    }
+    if p > half {
+        p = half
+        if v > 0.0 { v = -v }
+    } else if p < -half {
+        p = -half
+        if v < 0.0 { v = -v }
+    }
+    (p, v)
+}
+
+fn dyn_wall_repel_clamp(mut b: DynBot, dt_s: f64, repel_x: f64, repel_y: f64, strength: f64) {
+    let half_w = std.f64.max(WALL_WIDTH * 0.5 - b.radius, 0.5)
+    let half_h = std.f64.max(WALL_HEIGHT * 0.5 - b.radius, 0.5)
+    let (nx, nvx) = dyn_repel_axis(b.x, b.vx, half_w, repel_x, strength, dt_s)
+    let (ny, nvy) = dyn_repel_axis(b.y, b.vy, half_h, repel_y, strength, dt_s)
+    b.x = nx
+    b.vx = nvx
+    b.y = ny
+    b.vy = nvy
+}
+
+fn dyn_move_bots(mut s: DynamicScenario, dt_s: f64) {
+    let kind = s.kind
+    for i in 0..s.bots.len() {
+        let b = s.bots[i]
+        if !b.active {
+            continue
+        }
+        b.phase += dt_s
+        if kind == SCENARIO_SMOOTH {
+            // Smooth sinusoidal speed modulation and gentle vertical arc drift.
+            let dir_x = if b.vx >= 0.0 { 1.0 } else { -1.0 }
+            let speed_mag = 4.2 + 1.15 * std.f64.sin(b.phase * 0.85)
+            b.vx = b.vx + (dir_x * speed_mag - b.vx) * std.f64.clamp(dt_s * 3.0, 0.0, 1.0)
+            let target_vy = 1.65 * std.f64.cos(b.phase * 1.12) + 0.55 * std.f64.sin(b.phase * 0.53)
+            b.vy = b.vy + (target_vy - b.vy) * std.f64.clamp(dt_s * 3.0, 0.0, 1.0)
+            b.x += b.vx * dt_s
+            b.y += b.vy * dt_s
+            dyn_wall_repel_clamp(mut b, dt_s, 2.0, 1.2, 22.0)
+        } else if kind == SCENARIO_REACTIVE {
+            b.switch_timer_s -= dt_s
+            if b.switch_timer_s <= 0.0 {
+                let sign = if b.vx >= 0.0 { -1.0 } else { 1.0 }
+                let speed = 6.5 + 2.0 * dyn_rng_unit_f64(mut s)
+                b.vx = sign * speed
+                b.switch_timer_s = 0.28 + 0.57 * dyn_rng_unit_f64(mut s)
+            }
+            b.vy = 1.05 * std.f64.sin(b.phase * 2.15)
+            b.x += b.vx * dt_s
+            b.y += b.vy * dt_s
+            let half_w = std.f64.max(WALL_WIDTH * 0.5 - b.radius, 0.5)
+            if (b.x > half_w - 0.6 && b.vx > 0.0) || (b.x < -half_w + 0.6 && b.vx < 0.0) {
+                b.vx = -b.vx
+                b.switch_timer_s = 0.28 + 0.57 * dyn_rng_unit_f64(mut s)
+            }
+            dyn_wall_repel_clamp(mut b, dt_s, 1.4, 0.9, 36.0)
+        } else {
+            // SCENARIO_SWITCH: gentle linear horizontal strafes with target_collision = false.
+            b.x += b.vx * dt_s
+            b.y += b.vy * dt_s
+            dyn_wall_repel_clamp(mut b, dt_s, 1.3, 0.9, 18.0)
+        }
+        s.bots[i] = b
+    }
+}
+
+pub fn dyn_step(mut s: DynamicScenario, dt_ns: u64, lmb_down: bool, now_ns: u64) -> bool {
+    let step_ns = if dt_ns > MAX_STEP_NS { MAX_STEP_NS } else { dt_ns }
+    let dt_s = std.f64.clamp(step_ns.to_f64() / 1000000000.0, 0.0, MAX_STEP_S)
+    for b in mut s.bots {
+        if b.hit_flash > 0.0 {
+            let nf = b.hit_flash - dt_s * 5.0
+            b.hit_flash = if nf > 0.0 { nf } else { 0.0 }
+        }
+        b.on_target = false
+    }
+    if !s.finished && !s.running && lmb_down {
+        s.running = true
+        s.elapsed_ns = 0
+        s.last_kill_ns = now_ns
+    }
+    let (dx, dy, dz) = static_forward_vec(s.cam_yaw_deg, s.cam_pitch_deg)
+    let hit_opt = dyn_find_ray_hit(s.bots, dx, dy, dz)
+    if hit_opt is .Some(hi) {
+        let hb = s.bots[hi]
+        hb.on_target = true
+        s.bots[hi] = hb
+    }
+    if s.finished || !s.running {
+        return false
+    }
+    let event = false
+    if lmb_down {
+        s.active_fire_ns += step_ns
+        if s.kind == SCENARIO_SWITCH {
+            if hit_opt is .Some(hit_idx) {
+                s.tracked_ns += step_ns
+                if !s.was_on_target {
+                    s.switches += 1
+                }
+                let hb = s.bots[hit_idx]
+                hb.hp -= SWITCH_DPS * dt_s
+                if hb.hp <= 0.0 {
+                    event = true
+                    s.kills += 1
+                    s.score += 100
+                    let tgt_pos = dyn_dir_to_ang(hb.x, hb.y, hb.z)
+                    let cam_pos = AngPos { yaw: s.cam_yaw_deg, pitch: s.cam_pitch_deg }
+                    let err = decompose_flick_error(s.last_target_pos, tgt_pos, cam_pos)
+                    let ttk_ms = if now_ns >= s.last_kill_ns {
+                        (now_ns - s.last_kill_ns).to_f64() / 1000000.0
+                    } else {
+                        0.0
+                    }
+                    let n_k = s.kills.to_f64()
+                    s.avg_ttk_ms = s.avg_ttk_ms + (ttk_ms - s.avg_ttk_ms) / n_k
+                    s.avg_overshoot_deg = s.avg_overshoot_deg + (err.along_path_deg - s.avg_overshoot_deg) / n_k
+                    s.last_target_pos = tgt_pos
+                    s.last_kill_ns = now_ns
+                    let r = dyn_effective_radius(s.kind, s.base_radius)
+                    dyn_spawn_switch_bot(mut s, hit_idx, 1.0, r, false)
+                    s.was_on_target = false
+                } else {
+                    if hb.hit_flash < 0.25 {
+                        hb.hit_flash = 0.25
+                    }
+                    s.bots[hit_idx] = hb
+                    s.was_on_target = true
+                }
+            } else {
+                s.was_on_target = false
+            }
+        } else {
+            if hit_opt is .Some(_) {
+                s.tracked_ns += step_ns
+                if !s.was_on_target {
+                    event = true
+                }
+                s.was_on_target = true
+            } else {
+                s.was_on_target = false
+            }
+            s.score = (s.tracked_ns / SCORE_TICK_NS).to_i32()
+            let bot_ang = dyn_primary_target_ang(s)
+            let dyaw = dyn_wrap_yaw_deg(bot_ang.yaw - s.cam_yaw_deg)
+            let dpitch = bot_ang.pitch - s.cam_pitch_deg
+            s.err_sq_sum += dyaw * dyaw + dpitch * dpitch
+            s.err_samples += 1
+            if s.bots.len() > 0 && std.f64.abs(s.bots[0].vx) > 0.05 {
+                let sign_vx = if s.bots[0].vx > 0.0 { 1.0 } else { -1.0 }
+                s.lag_bias_sum += dyaw * sign_vx
+            }
+        }
+    } else {
+        s.was_on_target = false
+    }
+    dyn_move_bots(mut s, dt_s)
+    s.elapsed_ns += step_ns
+    let dur_ns = s.round_duration_s.to_u64() * 1000000000
+    if s.elapsed_ns >= dur_ns {
+        s.elapsed_ns = dur_ns
+        s.running = false
+        s.finished = true
+    }
+    event
+}
+
+pub fn dyn_tot_pct(s: DynamicScenario) -> f64 {
+    if s.active_fire_ns == 0 { 100.0 } else { (s.tracked_ns.to_f64() / s.active_fire_ns.to_f64()) * 100.0 }
+}
+
+pub fn dyn_rmse_deg(s: DynamicScenario) -> f64 {
+    if s.err_samples == 0 { 0.0 } else { std.f64.sqrt(s.err_sq_sum / s.err_samples.to_f64()) }
+}
+
+pub fn dyn_lag_deg(s: DynamicScenario) -> f64 {
+    if s.err_samples == 0 { 0.0 } else { s.lag_bias_sum / s.err_samples.to_f64() }
+}
+
+pub fn dyn_kpm(s: DynamicScenario) -> f64 {
+    let elapsed_s = s.elapsed_ns.to_f64() / 1000000000.0
+    if elapsed_s <= 0.001 { 0.0 } else { s.kills.to_f64() / (elapsed_s / 60.0) }
+}
+
+pub fn dyn_time_remaining_s(s: DynamicScenario) -> f64 {
+    let rem = s.round_duration_s.to_f64() - (s.elapsed_ns.to_f64() / 1000000000.0)
+    if rem > 0.0 { rem } else { 0.0 }
+}
+
+pub fn dyn_primary_target_ang(s: DynamicScenario) -> AngPos {
+    let best_dist: f64 = 1000000000.0
+    let best_pos = AngPos { yaw: 0.0, pitch: 0.0 }
+    let found = false
+    for i in 0..s.bots.len() {
+        let b = s.bots[i]
+        if !b.active { continue }
+        let pos = dyn_dir_to_ang(b.x, b.y, b.z)
+        let d = std.f64.hypot(dyn_wrap_yaw_deg(pos.yaw - s.cam_yaw_deg), pos.pitch - s.cam_pitch_deg)
+        if d < best_dist {
+            best_dist = d
+            best_pos = pos
+            found = true
+        }
+    }
+    if found { best_pos } else { AngPos { yaw: 0.0, pitch: 0.0 } }
+}
+
+pub fn coach_tip_static(acc_pct: f64, avg_over_deg: f64, avg_ttk_ms: f64) -> str {
+    if acc_pct < 82.0 { return "Slow down slightly; confirm target before clicking." }
+    if avg_over_deg > 0.35 { return "Overshooting flicks. Lower tension or try +2cm/360." }
+    if avg_over_deg < -0.35 { return "Undershooting. Commit harder on initial arm flick." }
+    if avg_ttk_ms > 650.0 { return "High accuracy. Push tempo with faster initial flick." }
+    "Balanced static rhythm. Keep micro-adjusts light."
+}
+
+pub fn coach_tip_tracking(kind: i32, tot_pct: f64, rmse_deg: f64, lag_deg: f64) -> str {
+    if lag_deg > 0.45 { return "Lagging behind target. Smoothly match its speed." }
+    if lag_deg < -0.45 { return "Leading ahead too much. Relax and track the center." }
+    if kind == SCENARIO_REACTIVE && tot_pct < 55.0 { return "React faster on flips. Keep eyes locked on bot." }
+    if rmse_deg > 2.2 { return "High error. Reduce wrist jitter and grip tension." }
+    if tot_pct < 60.0 { return "Stay centered during drifts. Smooth arm motion." }
+    "Clean tracking control. Push tempo slightly higher."
+}
+
+pub fn coach_tip_switch(kpm: f64, avg_ttk_ms: f64, avg_over_deg: f64) -> str {
+    if avg_over_deg > 0.50 { return "Overshooting switches. Brake cleanly on landing." }
+    if avg_over_deg < -0.50 { return "Short on switches. Commit further on flick path." }
+    if avg_ttk_ms > 550.0 { return "Slow kill finish. Track steadily right after flick." }
+    if kpm < 35.0 { return "Plan next bot early to cut dead time on switches." }
+    "Crisp switching flow. Chain closer clusters next."
+}

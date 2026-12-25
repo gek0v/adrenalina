@@ -3,14 +3,15 @@ namespace adrenalina
 const CONFIG_PATH: str = "adrenalina_config.cfg"
 const VK_TAB: u32 = 9
 const VK_RETURN: u32 = 13
+const VK_MENU: u32 = 18
 const VK_ESCAPE: u32 = 27
 const VK_R: u32 = 82
 const VK_F1: u32 = 112
 const VK_F2: u32 = 113
+const VK_F3: u32 = 114
 const VK_F11: u32 = 122
-const VK_MENU: u32 = 18
 
-fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
+priv fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
     let ok = config_save_file(CONFIG_PATH, cfg)
     if ok {
         m.dirty = false
@@ -21,22 +22,78 @@ fn save_cfg(mut m: MenuState, cfg: AppConfig) needs { AdHost, std.sys.Fs } {
     }
 }
 
-pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.sys.Fs } {
+priv fn reset_active_scenario(
+    cfg: AppConfig,
+    mut scen: StaticScenario,
+    mut dyn_scen: DynamicScenario,
+    now_ns: u64
+) needs { AdTelem } {
+    if cfg.scenario_idx == SCENARIO_STATIC {
+        static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
+    } else {
+        dyn_reset(mut dyn_scen, cfg.scenario_idx, cfg.round_duration_s, cfg.target_radius, now_ns)
+    }
+    AdTelem.reset()
+}
+
+priv fn flush_finished_round(
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    scen: StaticScenario,
+    dyn_scen: DynamicScenario,
+    aspect: f64
+) -> i32 needs { AdHost, AdTelem, std.sys.Fs } {
+    let is_static = cfg.scenario_idx == SCENARIO_STATIC
+    let score = if is_static { scen.score } else { dyn_scen.score }
+    let hits = if is_static { scen.hits } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.kills } else { 0 } }
+    let misses = if is_static { scen.misses } else { 0 }
+    let acc_tot = if is_static { static_accuracy_pct(scen) } else { dyn_tot_pct(dyn_scen) }
+    let rmse_over = if is_static { scen.avg_overshoot_deg } else { if cfg.scenario_idx == SCENARIO_SWITCH { dyn_scen.avg_overshoot_deg } else { dyn_rmse_deg(dyn_scen) } }
+    let ttk = if is_static { scen.avg_ttk_ms } else { dyn_scen.avg_ttk_ms }
+    let kpm = if is_static { static_kpm(scen) } else { dyn_kpm(dyn_scen) }
+
+    let sum = AdTelemSummary {
+        scenario_idx: cfg.scenario_idx,
+        game_idx: cfg.game_idx,
+        dpi: cfg.dpi.to_f32(),
+        sens: cfg.sens.to_f32(),
+        cm_per_360: config_cm_per_360(cfg).to_f32(),
+        vfov_deg: config_vfov_deg(cfg, aspect).to_f32(),
+        duration_s: cfg.round_duration_s,
+        score: score,
+        hits: hits,
+        misses: misses,
+        acc_or_tot_pct: acc_tot.to_f32(),
+        rmse_or_over_deg: rmse_over.to_f32(),
+        avg_ttk_ms: ttk.to_f32(),
+        kpm: kpm.to_f32(),
+    }
+    let _rc = AdTelem.flush_session(sum)
+    if config_set_best_for(mut cfg, cfg.scenario_idx, score) {
+        save_cfg(mut menu, cfg)
+    }
+    host_log_str(0, "round done scenario=${scenario_slug(cfg.scenario_idx)} score=$score acc_tot=${format_fixed(acc_tot, 1)} saved_id=${AdTelem.last_saved_id()}")
+    AdTelem.last_saved_id()
+}
+
+pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, std.sys.Fs } {
     let rc = AdHost.init(1280, 720)
     if rc != 0 {
         return 1
     }
+    let _trc = AdTelem.init()
     let cfg = config_load_file(CONFIG_PATH)
     if cfg.fullscreen != 0 {
         AdHost.set_fullscreen(1)
     }
-    host_log_str(0, "adrenalina app started (game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap})")
+    host_log_str(0, "adrenalina started (map=${scenario_slug(cfg.scenario_idx)}, game=${game_short_name(game_from_index(cfg.game_idx))}, cm360=${format_fixed(config_cm_per_360(cfg), 2)}, fs=${cfg.fullscreen}, cap=${cfg.fps_cap})")
 
     let t0_ns = AdHost.qpc_ns()
     let scen = static_new(t0_ns ^ 0x5A17C0DE, cfg.round_duration_s, cfg.target_radius)
+    let dyn_scen = dyn_new(if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, t0_ns ^ 0xB16B00B5, cfg.round_duration_s, cfg.target_radius)
     let menu = menu_new()
     menu.open = start_menu_open
-    menu.tab = if start_tab >= 0 && start_tab <= 2 { start_tab } else { 0 }
+    menu.tab = if start_tab >= 0 && start_tab <= 3 { start_tab } else { 0 }
     AdHost.set_cursor_locked(if menu.open { 0 } else { 1 })
 
     let prev_ns = t0_ns
@@ -48,12 +105,13 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
         frame_count: 0, tearing: 0, debug_layer: 0, vsync: 0
     }
     let running = true
-    let saved_round_best = false
+    let saved_round = false
+    let last_saved_id: i32 = 0
     let prev_radius = cfg.target_radius
     let alt_down = false
+    let lmb_down = false
 
     while running {
-        // Pre-input low-latency frame pacer: wait BEFORE polling raw input so the frame uses the freshest sample.
         AdHost.wait_frame_cap(cfg.fps_cap)
         if AdHost.poll() == 0 {
             running = false
@@ -62,10 +120,8 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
         let now_ns = AdHost.qpc_ns()
         let dt_ns = if now_ns >= prev_ns { now_ns - prev_ns } else { 0 }
         prev_ns = now_ns
-        let dt_ms = dt_ns.to_f64() / 1000000.0
-        menu_tick(mut menu, dt_ms)
+        menu_tick(mut menu, dt_ns.to_f64() / 1000000.0)
 
-        // Drain keyboard events
         while AdHost.pop_key_event(mut key_ev) != 0 {
             if key_ev.vk == VK_MENU {
                 alt_down = key_ev.down != 0
@@ -73,43 +129,76 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
                 if key_ev.vk == VK_ESCAPE || key_ev.vk == VK_TAB {
                     menu.open = !menu.open
                     menu.drag_id = DRAG_NONE
+                    lmb_down = false
                     AdHost.set_cursor_locked(if menu.open { 0 } else { 1 })
                 } else if key_ev.vk == VK_F11 || (key_ev.vk == VK_RETURN && alt_down) {
                     cfg.fullscreen = if cfg.fullscreen == 0 { 1 } else { 0 }
                     AdHost.set_fullscreen(cfg.fullscreen)
                     menu.dirty = true
+                } else if key_ev.vk == VK_F3 {
+                    cfg.scenario_idx = (cfg.scenario_idx + 1) % SCENARIO_COUNT
+                    menu.dirty = true
+                    reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                    saved_round = false
+                    lmb_down = false
                 } else if key_ev.vk == VK_R {
-                    static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
-                    saved_round_best = false
+                    reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                    saved_round = false
+                    lmb_down = false
                 } else if key_ev.vk == VK_F1 {
                     cfg.show_fps = if cfg.show_fps == 0 { 1 } else { 0 }
                     menu.dirty = true
                 } else if key_ev.vk == VK_F2 {
                     save_cfg(mut menu, cfg)
-                } else if key_ev.vk == VK_RETURN && scen.finished && !menu.open {
-                    static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
-                    saved_round_best = false
+                } else if key_ev.vk == VK_RETURN && !menu.open {
+                    let is_fin = if cfg.scenario_idx == SCENARIO_STATIC { scen.finished } else { dyn_scen.finished }
+                    if is_fin {
+                        reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                        saved_round = false
+                        lmb_down = false
+                    }
                 }
             }
         }
 
-        // Drain raw mouse input queue (1k-8kHz)
         let focused = AdHost.is_focused() != 0
+        if !focused {
+            lmb_down = false
+        }
         let prof = config_sensitivity_profile(cfg)
         while AdHost.pop_raw_event(mut raw_ev) != 0 {
             if !menu.open && focused {
                 let (dyaw, dpitch) = counts_to_deg(prof, raw_ev.dx, raw_ev.dy)
-                static_apply_look(mut scen, dyaw, -dpitch)
-                if (raw_ev.btn_mask & 0x0100) != 0 {
-                    let _fb = static_fire(mut scen, raw_ev.t_ns)
+                let ev_lmb_edge = (raw_ev.btn_mask & 0x0100) != 0
+                lmb_down = (raw_ev.btn_mask & 0x0001) != 0
+                let ev_flag: u32 = if lmb_down { 1 } else { 0 }
+                if cfg.scenario_idx == SCENARIO_STATIC {
+                    static_apply_look(mut scen, dyaw, -dpitch)
+                    let shot_flag: u32 = if ev_lmb_edge { ev_flag | 2 } else { ev_flag }
+                    if ev_lmb_edge {
+                        let fb = static_fire(mut scen, raw_ev.t_ns)
+                        if scen.running && !scen.finished {
+                            let hit_flag: u32 = if fb.hit { shot_flag | 4 } else { shot_flag }
+                            AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, scen.cam_yaw_deg.to_f32(), scen.cam_pitch_deg.to_f32(), scen.last_target_pos.yaw.to_f32(), scen.last_target_pos.pitch.to_f32(), hit_flag)
+                        }
+                    } else if scen.running && !scen.finished {
+                        AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, scen.cam_yaw_deg.to_f32(), scen.cam_pitch_deg.to_f32(), scen.last_target_pos.yaw.to_f32(), scen.last_target_pos.pitch.to_f32(), shot_flag)
+                    }
+                } else {
+                    dyn_apply_look(mut dyn_scen, dyaw, -dpitch)
+                    if dyn_scen.running && !dyn_scen.finished {
+                        let tgt_ang = dyn_primary_target_ang(dyn_scen)
+                        let on_f: u32 = if dyn_scen.was_on_target { ev_flag | 4 } else { ev_flag }
+                        AdTelem.push(raw_ev.t_ns, raw_ev.dx, raw_ev.dy, dyn_scen.cam_yaw_deg.to_f32(), dyn_scen.cam_pitch_deg.to_f32(), tgt_ang.yaw.to_f32(), tgt_ang.pitch.to_f32(), on_f)
+                    }
                 }
             }
         }
 
         let sw = AdHost.width().to_f64()
         let sh = AdHost.height().to_f64()
+        let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
 
-        // Interactive Settings Menu
         if menu.open {
             let ui_x: i32 = 0
             let ui_y: i32 = 0
@@ -118,90 +207,104 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
             let ui_wheel: i32 = 0
             let _ok = AdHost.mouse_ui_state(mut ui_x, mut ui_y, mut ui_down, mut ui_pressed, mut ui_wheel)
             let act = menu_update(mut menu, mut cfg, MenuInput {
-                mx: ui_x.to_f64(),
-                my: ui_y.to_f64(),
-                down: (ui_down & 1) != 0,
-                pressed: (ui_pressed & 1) != 0,
-                screen_w: sw,
-                screen_h: sh
+                mx: ui_x.to_f64(), my: ui_y.to_f64(),
+                down: (ui_down & 1) != 0, pressed: (ui_pressed & 1) != 0,
+                screen_w: sw, screen_h: sh
             })
             if act == ACT_RESUME {
                 menu.open = false
                 menu.drag_id = DRAG_NONE
                 AdHost.set_cursor_locked(1)
-            } else if act == ACT_RESTART {
-                static_reset(mut scen, cfg.round_duration_s, cfg.target_radius, now_ns)
-                saved_round_best = false
+            } else if act == ACT_RESTART || act == ACT_SWITCH_SCENARIO {
+                reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                saved_round = false
+                lmb_down = false
                 menu.open = false
                 AdHost.set_cursor_locked(1)
             } else if act == ACT_SAVE {
                 save_cfg(mut menu, cfg)
             } else if act == ACT_RESET_CFG {
-                let keep_best = cfg.best_score
+                let keep_s = cfg.best_score
+                let keep_sm = cfg.best_smooth
+                let keep_re = cfg.best_reactive
+                let keep_sw = cfg.best_switch
                 cfg = default_config()
-                cfg.best_score = keep_best
+                cfg.best_score = keep_s
+                cfg.best_smooth = keep_sm
+                cfg.best_reactive = keep_re
+                cfg.best_switch = keep_sw
                 menu.dirty = true
                 static_set_radius(mut scen, cfg.target_radius)
-                host_log_str(0, "config reset to defaults")
+                dyn_set_radius(mut dyn_scen, cfg.target_radius)
             } else if act == ACT_QUIT {
                 running = false
             }
         } else {
-            static_tick(mut scen, dt_ns)
-            if scen.finished && !saved_round_best {
-                saved_round_best = true
-                if scen.score > cfg.best_score {
-                    cfg.best_score = scen.score
-                    save_cfg(mut menu, cfg)
+            if cfg.scenario_idx == SCENARIO_STATIC {
+                static_tick(mut scen, dt_ns)
+                if scen.finished && !saved_round {
+                    saved_round = true
+                    last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
                 }
-                host_log_str(0, "round finished score=${scen.score} hits=${scen.hits} misses=${scen.misses}")
+            } else {
+                let _ev = dyn_step(mut dyn_scen, dt_ns, lmb_down && focused, now_ns)
+                if dyn_scen.finished && !saved_round {
+                    saved_round = true
+                    last_saved_id = flush_finished_round(mut cfg, mut menu, scen, dyn_scen, aspect)
+                }
             }
         }
 
-        // Sync fullscreen state when toggled from Settings Menu
         if AdHost.is_fullscreen() != cfg.fullscreen {
             AdHost.set_fullscreen(cfg.fullscreen)
         }
-
-        // Live target radius update
         if std.f64.abs(cfg.target_radius - prev_radius) > 0.001 {
             prev_radius = cfg.target_radius
             static_set_radius(mut scen, cfg.target_radius)
+            dyn_set_radius(mut dyn_scen, cfg.target_radius)
         }
 
-        // Render 3D arena + targets + HUD/menu
         let sky = bg_sky_rgb(cfg.bg_theme_idx)
         let wall = bg_wall_rgb(cfg.bg_theme_idx)
         let grid = bg_grid_rgb(cfg.bg_theme_idx)
-        let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
         let vfov = config_vfov_deg(cfg, aspect)
+        let cam_yaw = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_yaw_deg } else { dyn_scen.cam_yaw_deg }
+        let cam_pitch = if cfg.scenario_idx == SCENARIO_STATIC { scen.cam_pitch_deg } else { dyn_scen.cam_pitch_deg }
 
         AdHost.begin_frame(
             sky.r.to_f32(), sky.g.to_f32(), sky.b.to_f32(),
             wall.r.to_f32(), wall.g.to_f32(), wall.b.to_f32(),
             grid.r.to_f32(), grid.g.to_f32(), grid.b.to_f32(),
-            scen.cam_yaw_deg.to_f32(), scen.cam_pitch_deg.to_f32(), vfov.to_f32(),
+            cam_yaw.to_f32(), cam_pitch.to_f32(), vfov.to_f32(),
             WALL_DIST.to_f32(), WALL_WIDTH.to_f32(), WALL_HEIGHT.to_f32(),
             cfg.grid_mode
         )
 
         let tc = target_color_rgb(cfg.target_color_idx)
-        for i in 0..scen.targets.len() {
-            let t = scen.targets[i]
-            if t.active {
-                AdHost.draw_sphere(
-                    t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(),
-                    tc.r.to_f32(), tc.g.to_f32(), tc.b.to_f32(),
-                    t.hit_flash.to_f32()
-                )
+        if cfg.scenario_idx == SCENARIO_STATIC {
+            for i in 0..scen.targets.len() {
+                let t = scen.targets[i]
+                if t.active {
+                    AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), tc.r.to_f32(), tc.g.to_f32(), tc.b.to_f32(), t.hit_flash.to_f32())
+                }
+            }
+        } else {
+            for i in 0..dyn_scen.bots.len() {
+                let b = dyn_scen.bots[i]
+                let t = dyn_bot_to_target(b)
+                if t.active {
+                    let sr: f32 = if b.on_target { 0.20 } else { tc.r.to_f32() }
+                    let sg: f32 = if b.on_target { 1.00 } else { tc.g.to_f32() }
+                    let sb: f32 = if b.on_target { 0.45 } else { tc.b.to_f32() }
+                    let fl: f32 = if b.on_target { std.f64.max(t.hit_flash, 0.24).to_f32() } else { t.hit_flash.to_f32() }
+                    AdHost.draw_sphere(t.x.to_f32(), t.y.to_f32(), t.z.to_f32(), t.radius.to_f32(), sr, sg, sb, fl)
+                }
             }
         }
 
         AdHost.get_perf(mut perf)
-        render_overlay(menu, cfg, scen, perf, sw, sh)
-
-        let present_rc = AdHost.end_frame(cfg.vsync)
-        if present_rc < 0 {
+        render_overlay(menu, cfg, scen, dyn_scen, perf, last_saved_id, sw, sh)
+        if AdHost.end_frame(cfg.vsync) < 0 {
             host_log_str(2, "fatal D3D11 present failure, shutting down")
             running = false
         }
@@ -210,6 +313,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, std.
     if menu.dirty {
         save_cfg(mut menu, cfg)
     }
+    AdTelem.shutdown()
     AdHost.shutdown()
     0
 }

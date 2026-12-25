@@ -1,0 +1,208 @@
+namespace adrenalina
+
+fn dyn_approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn dyn_aim_at_bot(mut s: DynamicScenario, idx: u64) {
+    let b = s.bots[idx]
+    let yaw = rad_to_deg(std.f64.atan2(b.x, b.z))
+    let horiz = std.f64.hypot(b.x, b.z)
+    let pitch = rad_to_deg(std.f64.atan2(b.y, horiz))
+    s.cam_yaw_deg = yaw
+    s.cam_pitch_deg = pitch
+}
+
+test "scenario metadata helpers return non empty bounded labels" {
+    assert SCENARIO_COUNT == 4
+    for i in 0..SCENARIO_COUNT {
+        assert scenario_name(i).len() > 0
+        assert scenario_full_name(i).len() > 0
+        assert scenario_pillar(i).len() > 0
+        assert scenario_desc(i).len() > 0
+        assert scenario_desc(i).len() <= 44
+        assert scenario_slug(i).len() > 0
+    }
+    assert scenario_slug(SCENARIO_STATIC) == "static"
+    assert scenario_slug(SCENARIO_SMOOTH) == "smooth"
+    assert scenario_slug(SCENARIO_REACTIVE) == "reactive"
+    assert scenario_slug(SCENARIO_SWITCH) == "switch"
+    assert scenario_name(SCENARIO_SMOOTH) == "Smoothbot"
+    assert scenario_name(SCENARIO_REACTIVE) == "Reactive"
+    assert scenario_name(SCENARIO_SWITCH) == "PatTS"
+}
+
+test "smoothbot moves smoothly and stays within wall bounds across 500 ticks" {
+    let s = dyn_new(SCENARIO_SMOOTH, 1337, 60, 0.55)
+    assert s.bots.len() == 1
+    assert dyn_approx_eq(s.bots[0].x, 0.0, 0.0001)
+    assert dyn_approx_eq(s.bots[0].y, 0.0, 0.0001)
+    let now_ns: u64 = 1000000000
+    let dt_ns: u64 = 16000000
+    let moved = false
+    for _ in 0..500 {
+        let _ev = dyn_step(mut s, dt_ns, true, now_ns)
+        now_ns += dt_ns
+        let b = s.bots[0]
+        if std.f64.abs(b.x) > 0.5 {
+            moved = true
+        }
+        assert std.f64.abs(b.x) <= WALL_WIDTH * 0.5 - b.radius + 0.0001
+        assert std.f64.abs(b.y) <= WALL_HEIGHT * 0.5 - b.radius + 0.0001
+        assert dyn_approx_eq(b.z, WALL_DIST, 0.0001)
+    }
+    assert moved
+    assert s.running
+    assert !s.finished
+}
+
+test "reactive strafes reverses direction and stays within wall bounds" {
+    let s = dyn_new(SCENARIO_REACTIVE, 2025, 60, 0.55)
+    assert s.bots.len() == 1
+    let now_ns: u64 = 1000000000
+    let dt_ns: u64 = 16000000
+    let prev_sign: i32 = if s.bots[0].vx >= 0.0 { 1 } else { -1 }
+    let reversals: i32 = 0
+    for _ in 0..400 {
+        let _ev = dyn_step(mut s, dt_ns, true, now_ns)
+        now_ns += dt_ns
+        let b = s.bots[0]
+        let cur_sign: i32 = if b.vx >= 0.0 { 1 } else { -1 }
+        if cur_sign != prev_sign {
+            reversals += 1
+            prev_sign = cur_sign
+        }
+        assert std.f64.abs(b.x) <= WALL_WIDTH * 0.5 - b.radius + 0.0001
+        assert std.f64.abs(b.y) <= WALL_HEIGHT * 0.5 - b.radius + 0.0001
+    }
+    assert reversals >= 3
+}
+
+test "tracking detects on target gives 100 pct tot and increments score" {
+    let s = dyn_new(SCENARIO_SMOOTH, 77, 60, 0.55)
+    let now_ns: u64 = 500000000
+    let dt_ns: u64 = 10000000
+    // Before clicking, hover state still updates without starting round.
+    let ev0 = dyn_step(mut s, dt_ns, false, now_ns)
+    assert !ev0
+    assert !s.running
+    assert s.bots[0].on_target
+
+    let first_ev = false
+    for _ in 0..50 {
+        dyn_aim_at_bot(mut s, 0)
+        let ev = dyn_step(mut s, dt_ns, true, now_ns)
+        if ev {
+            first_ev = true
+        }
+        now_ns += dt_ns
+    }
+    assert first_ev
+    assert s.running
+    assert s.score == 50
+    assert dyn_approx_eq(dyn_tot_pct(s), 100.0, 0.001)
+    assert dyn_rmse_deg(s) < 0.01
+    assert dyn_approx_eq(dyn_lag_deg(s), 0.0, 0.01)
+}
+
+test "target switching deals dps kills respawns and updates ttk and score" {
+    let s = dyn_new(SCENARIO_SWITCH, 42, 60, 0.55)
+    assert s.bots.len() == 4
+    let old_id = s.bots[0].id
+    let now_ns: u64 = 1000000000
+    let dt_ns: u64 = 20000000
+    let killed = false
+    for _ in 0..30 {
+        if killed {
+            break
+        }
+        dyn_aim_at_bot(mut s, 0)
+        let ev = dyn_step(mut s, dt_ns, true, now_ns)
+        now_ns += dt_ns
+        if ev {
+            killed = true
+        }
+    }
+    assert killed
+    assert s.kills == 1
+    assert s.score == 100
+    assert s.bots[0].id != old_id
+    assert dyn_approx_eq(s.bots[0].hp, 100.0, 0.001)
+    assert s.bots[0].hit_flash > 0.9
+    assert s.avg_ttk_ms > 200.0 && s.avg_ttk_ms < 400.0
+    assert dyn_kpm(s) > 0.0
+}
+
+test "dyn_set_radius dyn_apply_look and dyn_reset maintain invariants" {
+    let s = dyn_new(SCENARIO_SWITCH, 99, 30, 0.55)
+    dyn_set_radius(mut s, 0.80)
+    assert dyn_approx_eq(s.bots[0].radius, 1.0, 0.001)
+    dyn_apply_look(mut s, 190.0, 120.0)
+    assert dyn_approx_eq(s.cam_yaw_deg, -170.0, 0.001)
+    assert dyn_approx_eq(s.cam_pitch_deg, 85.0, 0.001)
+
+    let tgt = dyn_bot_to_target(s.bots[0])
+    assert tgt.active
+    assert tgt.id == s.bots[0].id
+
+    dyn_reset(mut s, SCENARIO_REACTIVE, 45, 0.50, 5000000)
+    assert s.kind == SCENARIO_REACTIVE
+    assert s.bots.len() == 1
+    assert s.round_duration_s == 45
+    assert !s.running
+    assert !s.finished
+    assert dyn_approx_eq(s.cam_yaw_deg, 0.0, 0.001)
+    assert dyn_approx_eq(s.cam_pitch_deg, 0.0, 0.001)
+    assert dyn_approx_eq(dyn_time_remaining_s(s), 45.0, 0.001)
+}
+
+test "round finishes cleanly when elapsed reaches duration" {
+    let s = dyn_new(SCENARIO_SMOOTH, 11, 1, 0.55)
+    let now_ns: u64 = 0
+    let dt_ns: u64 = 50000000
+    for _ in 0..25 {
+        let _ev = dyn_step(mut s, dt_ns, true, now_ns)
+        now_ns += dt_ns
+    }
+    assert !s.running
+    assert s.finished
+    assert dyn_approx_eq(dyn_time_remaining_s(s), 0.0, 0.0001)
+    assert s.elapsed_ns == 1000000000
+}
+
+test "coach tip helpers return concise non empty diagnostics" {
+    let t1 = coach_tip_static(75.0, 0.0, 500.0)
+    let t2 = coach_tip_static(92.0, 0.6, 500.0)
+    let t3 = coach_tip_static(92.0, -0.6, 500.0)
+    let t4 = coach_tip_static(95.0, 0.0, 800.0)
+    let t5 = coach_tip_static(95.0, 0.0, 450.0)
+    assert t1.len() > 0 && t1.len() <= 52
+    assert t2.len() > 0 && t2.len() <= 52
+    assert t3.len() > 0 && t3.len() <= 52
+    assert t4.len() > 0 && t4.len() <= 52
+    assert t5.len() > 0 && t5.len() <= 52
+
+    let k1 = coach_tip_tracking(SCENARIO_SMOOTH, 70.0, 1.0, 0.8)
+    let k2 = coach_tip_tracking(SCENARIO_SMOOTH, 70.0, 1.0, -0.8)
+    let k3 = coach_tip_tracking(SCENARIO_REACTIVE, 40.0, 1.5, 0.0)
+    let k4 = coach_tip_tracking(SCENARIO_SMOOTH, 70.0, 3.0, 0.0)
+    let k5 = coach_tip_tracking(SCENARIO_SMOOTH, 50.0, 1.5, 0.0)
+    let k6 = coach_tip_tracking(SCENARIO_SMOOTH, 85.0, 0.8, 0.0)
+    assert k1.len() > 0 && k1.len() <= 52
+    assert k2.len() > 0 && k2.len() <= 52
+    assert k3.len() > 0 && k3.len() <= 52
+    assert k4.len() > 0 && k4.len() <= 52
+    assert k5.len() > 0 && k5.len() <= 52
+    assert k6.len() > 0 && k6.len() <= 52
+
+    let s1 = coach_tip_switch(60.0, 400.0, 0.7)
+    let s2 = coach_tip_switch(60.0, 400.0, -0.7)
+    let s3 = coach_tip_switch(60.0, 700.0, 0.0)
+    let s4 = coach_tip_switch(20.0, 400.0, 0.0)
+    let s5 = coach_tip_switch(70.0, 350.0, 0.0)
+    assert s1.len() > 0 && s1.len() <= 52
+    assert s2.len() > 0 && s2.len() <= 52
+    assert s3.len() > 0 && s3.len() <= 52
+    assert s4.len() > 0 && s4.len() <= 52
+    assert s5.len() > 0 && s5.len() <= 52
+}

@@ -509,7 +509,7 @@ int32_t ad_host_end_frame(int32_t vsync) {
     if ((now_ns - g_last_perf_log_ns) >= 5000000000ULL) {
         AdPerfStats st;
         ad_host_get_perf(&st);
-        ad_internal_logf(3, "PERF",
+        ad_internal_logf(3, "STATS",
             "FPS=%.1f ft_avg=%.2fms ft_p99=%.2fms ft_max=%.2fms raw_hz=%u overflows=%u d3d_err=%u in_err=%u",
             st.fps, st.frametime_ms, st.frametime_p99_ms, st.frametime_max_ms,
             st.raw_events_sec, st.raw_overflows, st.d3d_errors, st.input_errors);

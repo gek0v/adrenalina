@@ -10,6 +10,7 @@ pub const ACT_RESTART: i32 = 2
 pub const ACT_SAVE: i32 = 3
 pub const ACT_RESET_CFG: i32 = 4
 pub const ACT_QUIT: i32 = 5
+pub const ACT_SWITCH_SCENARIO: i32 = 6
 
 // Drag slider IDs
 pub const DRAG_NONE: i32 = 0
@@ -111,9 +112,20 @@ pub fn format_fixed(val: f64, decimals: i32) -> str {
 }
 
 pub fn menu_tab_rect(p: UiRect, idx: i32) -> UiRect {
-    let tw = 232.0
+    let tw = 172.0
     let gap = 8.0
     UiRect { x: p.x + 24.0 + idx.to_f64() * (tw + gap), y: p.y + 66.0, w: tw, h: 36.0 }
+}
+
+pub fn menu_scenario_card_rect(p: UiRect, idx: i32) -> UiRect {
+    let col = (idx % 2).to_f64()
+    let row = (idx / 2).to_f64()
+    UiRect {
+        x: p.x + 24.0 + col * 364.0,
+        y: p.y + 128.0 + row * 172.0,
+        w: 348.0,
+        h: 154.0,
+    }
 }
 
 pub fn menu_game_rect(p: UiRect, idx: i32) -> UiRect {
@@ -471,7 +483,7 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
     let p = menu_panel_rect(inp.screen_w, inp.screen_h)
     let action: i32 = ACT_NONE
     if inp.pressed {
-        for i in 0..3 {
+        for i in 0..4 {
             let idx = i.to_i32()
             if rect_hit(menu_tab_rect(p, idx), inp.mx, inp.my) {
                 m.tab = idx
@@ -492,8 +504,17 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
             handle_tab0_click(mut m, mut cfg, inp.mx, inp.my, p)
         } else if m.tab == 1 {
             handle_tab1_click(mut m, mut cfg, inp.mx, inp.my, p)
-        } else {
+        } else if m.tab == 2 {
             action = handle_tab2_click(mut m, mut cfg, inp.mx, inp.my, p)
+        } else {
+            for i in 0..4 {
+                let idx = i.to_i32()
+                if rect_hit(menu_scenario_card_rect(p, idx), inp.mx, inp.my) {
+                    cfg.scenario_idx = idx
+                    m.dirty = true
+                    return ACT_SWITCH_SCENARIO
+                }
+            }
         }
     }
     update_drag(mut m, mut cfg, inp, p)

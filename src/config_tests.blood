@@ -42,8 +42,12 @@ test "config text round trip preserves all fields" {
         show_fps: 0,
         fullscreen: 1,
         fps_cap: 360,
+        scenario_idx: 2,
         round_duration_s: 90,
         best_score: 4200,
+        best_smooth: 3100,
+        best_reactive: 2800,
+        best_switch: 1900,
     }
     let text = config_to_text(orig)
     let loaded = config_from_text(text)
@@ -102,8 +106,12 @@ test "config_clamp enforces safe bounds including locked game fov" {
         show_fps: 3,
         fullscreen: 5,
         fps_cap: 9999,
+        scenario_idx: 9,
         round_duration_s: 15,
         best_score: -10,
+        best_smooth: -1,
+        best_reactive: -2,
+        best_switch: -3,
     }
     let c = config_clamp(wild)
     assert c.game_idx == 6

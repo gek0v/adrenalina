@@ -46,7 +46,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     // Top-center gameplay stats pill
     let pw: f64 = 468.0
     let ph: f64 = 48.0
@@ -55,22 +55,21 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh
     AdHost.draw_rect(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 0.05, 0.07, 0.10, 0.76)
     AdHost.draw_rect_border(px.to_f32(), py.to_f32(), pw.to_f32(), ph.to_f32(), 1.2, 0.22, 0.34, 0.46, 0.80)
 
-    let rem = static_time_remaining_s(scen)
-    let acc = static_accuracy_pct(scen)
-    let kpm = static_kpm(scen)
-    let time_str = "${format_fixed(rem, 1)}s"
-    let score_str = "${scen.score}"
-    let acc_str = "${format_fixed(acc, 1)}%"
-    let kpm_str = "${format_fixed(kpm, 0)}"
-
-    draw_label(px + 18.0, py + 7.0, "TIME", 0.56, 0.68, 0.80)
-    host_draw_str((px + 18.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, time_str)
-    draw_label(px + 132.0, py + 7.0, "SCORE", 0.56, 0.68, 0.80)
-    host_draw_str((px + 132.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.25, 0.86, 1.0, 1.0, score_str)
-    draw_label(px + 258.0, py + 7.0, "ACC", 0.56, 0.68, 0.80)
-    host_draw_str((px + 258.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, acc_str)
-    draw_label(px + 372.0, py + 7.0, "KPM", 0.56, 0.68, 0.80)
-    host_draw_str((px + 372.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.45, 0.95, 0.65, 1.0, kpm_str)
+    if cfg.scenario_idx == SCENARIO_STATIC {
+        let rem = static_time_remaining_s(scen)
+        let acc = static_accuracy_pct(scen)
+        let kpm = static_kpm(scen)
+        draw_label(px + 18.0, py + 7.0, "TIME", 0.56, 0.68, 0.80)
+        host_draw_str((px + 18.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, "${format_fixed(rem, 1)}s")
+        draw_label(px + 132.0, py + 7.0, "SCORE", 0.56, 0.68, 0.80)
+        host_draw_str((px + 132.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.25, 0.86, 1.0, 1.0, "${scen.score}")
+        draw_label(px + 258.0, py + 7.0, "ACC", 0.56, 0.68, 0.80)
+        host_draw_str((px + 258.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.96, 0.98, 1.0, 1.0, "${format_fixed(acc, 1)}%")
+        draw_label(px + 372.0, py + 7.0, "KPM", 0.56, 0.68, 0.80)
+        host_draw_str((px + 372.0).to_f32(), (py + 22.0).to_f32(), 1.75, 0.45, 0.95, 0.65, 1.0, "${format_fixed(kpm, 0)}")
+    } else {
+        draw_dyn_hud_stats(dyn_scen, px, py)
+    }
 
     // Top-left perf overlay (toggleable via F1 or Settings)
     if cfg.show_fps != 0 {
@@ -103,14 +102,16 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh
 
     if !menu_open {
         // Bottom hint strip
-        let hint = "ESC: SETTINGS   R: RESTART   F1: HUD   F2: SAVE   F11: FULL"
+        let hint = "ESC: MENU   R: RESET   F1: HUD   F2: SAVE   F3: MAP   F11: FULL"
         let hw = hint.len().to_f64() * 8.0 * 1.0 + 28.0
         let hx = (sw - hw) * 0.5
         AdHost.draw_rect(hx.to_f32(), (sh - 34.0).to_f32(), hw.to_f32(), 22.0, 0.04, 0.06, 0.09, 0.62)
         host_draw_str((hx + 14.0).to_f32(), (sh - 27.0).to_f32(), 1.0, 0.70, 0.78, 0.88, 0.95, hint)
 
-        if !scen.running && !scen.finished {
-            let start_msg = "CLICK A TARGET TO START"
+        let is_running = if cfg.scenario_idx == SCENARIO_STATIC { scen.running } else { dyn_scen.running }
+        let is_finished = if cfg.scenario_idx == SCENARIO_STATIC { scen.finished } else { dyn_scen.finished }
+        if !is_running && !is_finished {
+            let start_msg = if cfg.scenario_idx == SCENARIO_STATIC { "CLICK A TARGET TO START" } else { "HOLD LMB TO START (${scenario_name(cfg.scenario_idx)})" }
             let sx = (sw - start_msg.len().to_f64() * 8.0 * 1.5) * 0.5
             AdHost.draw_rect((sx - 16.0).to_f32(), (sh - 76.0).to_f32(), (start_msg.len().to_f64() * 12.0 + 32.0).to_f32(), 30.0, 0.05, 0.10, 0.14, 0.82)
             host_draw_str(sx.to_f32(), (sh - 67.0).to_f32(), 1.5, 0.30, 0.90, 1.0, 1.0, start_msg)
@@ -128,20 +129,9 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh
             dot, cfg.crosshair_outline
         )
 
-        // End-of-round summary overlay
-        if scen.finished {
-            let rw: f64 = 420.0
-            let rh: f64 = 220.0
-            let rx = (sw - rw) * 0.5
-            let ry = (sh - rh) * 0.5
-            AdHost.draw_rect(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 0.06, 0.08, 0.11, 0.94)
-            AdHost.draw_rect_border(rx.to_f32(), ry.to_f32(), rw.to_f32(), rh.to_f32(), 2.0, 0.22, 0.82, 0.98, 1.0)
-            host_draw_str((rx + 114.0).to_f32(), (ry + 22.0).to_f32(), 2.0, 0.30, 0.90, 1.0, 1.0, "ROUND DONE")
-            draw_label(rx + 36.0, ry + 70.0, "SCORE: ${scen.score}   BEST: ${cfg.best_score}", 0.95, 0.98, 1.0)
-            draw_label(rx + 36.0, ry + 96.0, "HITS: ${scen.hits}   MISSES: ${scen.misses}   ACC: ${format_fixed(acc, 1)}%", 0.85, 0.92, 0.98)
-            draw_label(rx + 36.0, ry + 122.0, "AVG TTK: ${format_fixed(scen.avg_ttk_ms, 0)} ms   MAX STREAK: ${scen.max_streak}", 0.85, 0.92, 0.98)
-            draw_label(rx + 36.0, ry + 148.0, "KPM: ${format_fixed(kpm, 1)}   AVG OVER: ${format_fixed(scen.avg_overshoot_deg, 2)} deg", 0.72, 0.86, 0.96)
-            draw_label(rx + 74.0, ry + 184.0, "PRESS R OR ENTER TO RESTART", 0.35, 0.92, 0.68)
+        // End-of-round summary overlay with deterministic coach tip + telemetry badge
+        if is_finished {
+            draw_round_summary(cfg, scen, dyn_scen, saved_id, sw, sh)
         }
     }
 }
@@ -406,8 +396,8 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, perf: AdPerfStats, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, perf, sw, sh, m.open)
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, dyn_scen, perf, saved_id, sw, sh, m.open)
     if !m.open {
         return
     }
@@ -419,7 +409,7 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, perf: 
 
     // Header
     host_draw_str((p.x + 24.0).to_f32(), (p.y + 20.0).to_f32(), 2.0, 0.25, 0.88, 1.0, 1.0, "ADRENALINA")
-    host_draw_str((p.x + 202.0).to_f32(), (p.y + 25.0).to_f32(), 1.25, 0.72, 0.80, 0.90, 1.0, "SETTINGS")
+    host_draw_str((p.x + 202.0).to_f32(), (p.y + 25.0).to_f32(), 1.25, 0.72, 0.80, 0.90, 1.0, "MAP: ${scenario_name(cfg.scenario_idx)}")
     let cm = config_cm_per_360(cfg)
     AdHost.draw_rect((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, 0.05, 0.14, 0.20, 0.95)
     AdHost.draw_rect_border((p.x + 530.0).to_f32(), (p.y + 14.0).to_f32(), 206.0, 28.0, 1.0, 0.25, 0.80, 0.98, 0.95)
@@ -428,20 +418,24 @@ pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, perf: 
     host_draw_str(cm_tx.to_f32(), (p.y + 23.0).to_f32(), 1.25, 0.40, 0.94, 1.0, 1.0, cm_txt)
     AdHost.draw_rect((p.x + 24.0).to_f32(), (p.y + 54.0).to_f32(), 712.0, 1.5, 0.18, 0.25, 0.34, 1.0)
 
-    // Tabs
+    // Tabs (4x172 + 3x8 = 712px exact)
     let t0 = menu_tab_rect(p, 0)
     let t1 = menu_tab_rect(p, 1)
     let t2 = menu_tab_rect(p, 2)
+    let t3 = menu_tab_rect(p, 3)
     draw_button(t0.x, t0.y, t0.w, t0.h, "SENS & FOV", m.tab == 0, false, false)
     draw_button(t1.x, t1.y, t1.w, t1.h, "VISUALS", m.tab == 1, false, false)
-    draw_button(t2.x, t2.y, t2.w, t2.h, "SYSTEM / DEBUG", m.tab == 2, false, false)
+    draw_button(t2.x, t2.y, t2.w, t2.h, "SYSTEM", m.tab == 2, false, false)
+    draw_button(t3.x, t3.y, t3.w, t3.h, "SCENARIOS", m.tab == 3, false, false)
 
     if m.tab == 0 {
         draw_tab0(m, cfg, p, sw, sh)
     } else if m.tab == 1 {
         draw_tab1(cfg, p)
-    } else {
+    } else if m.tab == 2 {
         draw_tab2(cfg, perf, p)
+    } else {
+        draw_tab3_scenarios(cfg, p)
     }
 
     // Footer bar

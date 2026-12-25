@@ -72,13 +72,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         } else if a == "--tab-debug" {
             start_menu = true
             start_tab = 2
+        } else if a == "--tab-scenarios" {
+            start_menu = true
+            start_tab = 3
         }
     }
     if cli_mode {
         std.sys.Stdio.write_out(banner())?
         return 0
     }
-    provide { AdHost } {
+    provide { AdHost, AdTelem } {
         run_app(start_menu, start_tab)
     }
 }

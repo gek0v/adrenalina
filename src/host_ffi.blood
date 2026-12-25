@@ -83,3 +83,38 @@ pub fn host_draw_str(x: f32, y: f32, scale: f32, r: f32, g: f32, b: f32, a: f32,
     let bytes = std.bytes.of_str(msg)
     AdHost.draw_text(x, y, scale, r, g, b, a, bytes.view_of())
 }
+
+@repr(C)
+@derive(Copy)
+pub struct AdTelemSummary {
+    pub scenario_idx: i32
+    pub game_idx: i32
+    pub dpi: f32
+    pub sens: f32
+    pub cm_per_360: f32
+    pub vfov_deg: f32
+    pub duration_s: i32
+    pub score: i32
+    pub hits: i32
+    pub misses: i32
+    pub acc_or_tot_pct: f32
+    pub rmse_or_over_deg: f32
+    pub avg_ttk_ms: f32
+    pub kpm: f32
+}
+
+pub extern service AdTelem {
+    fn init() -> i32 = "ad_telem_init"
+    fn shutdown() = "ad_telem_shutdown"
+    fn reset() = "ad_telem_reset"
+    fn push(
+        t_ns: u64, dx: i32, dy: i32,
+        cam_yaw: f32, cam_pitch: f32,
+        tgt_yaw: f32, tgt_pitch: f32,
+        flags: u32
+    ) = "ad_telem_push"
+    fn count() -> u32 = "ad_telem_count"
+    fn overflows() -> u32 = "ad_telem_overflows"
+    fn flush_session(sum: AdTelemSummary) -> i32 = "ad_telem_flush_session"
+    fn last_saved_id() -> i32 = "ad_telem_last_saved_id"
+}

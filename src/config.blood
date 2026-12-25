@@ -28,8 +28,12 @@ pub struct AppConfig {
     pub show_fps: i32
     pub fullscreen: i32
     pub fps_cap: i32
+    pub scenario_idx: i32
     pub round_duration_s: i32
     pub best_score: i32
+    pub best_smooth: i32
+    pub best_reactive: i32
+    pub best_switch: i32
 }
 
 fn snap_fps_cap(cap: i32) -> i32 {
@@ -98,8 +102,12 @@ pub fn default_config() -> AppConfig {
         show_fps: 1,
         fullscreen: 0,
         fps_cap: 0,
+        scenario_idx: 0,
         round_duration_s: 60,
         best_score: 0,
+        best_smooth: 0,
+        best_reactive: 0,
+        best_switch: 0,
     }
 }
 
@@ -128,8 +136,12 @@ pub fn config_sync_fov(cfg: AppConfig) -> AppConfig {
         show_fps: cfg.show_fps,
         fullscreen: cfg.fullscreen,
         fps_cap: cfg.fps_cap,
+        scenario_idx: cfg.scenario_idx,
         round_duration_s: cfg.round_duration_s,
         best_score: cfg.best_score,
+        best_smooth: cfg.best_smooth,
+        best_reactive: cfg.best_reactive,
+        best_switch: cfg.best_switch,
     }
 }
 
@@ -155,8 +167,12 @@ pub fn config_clamp(cfg: AppConfig) -> AppConfig {
         show_fps: clamp_i32(cfg.show_fps, 0, 1),
         fullscreen: clamp_i32(cfg.fullscreen, 0, 1),
         fps_cap: snap_fps_cap(cfg.fps_cap),
+        scenario_idx: clamp_i32(cfg.scenario_idx, 0, SCENARIO_COUNT - 1),
         round_duration_s: snap_round_duration(cfg.round_duration_s),
         best_score: if cfg.best_score < 0 { 0 } else { cfg.best_score },
+        best_smooth: if cfg.best_smooth < 0 { 0 } else { cfg.best_smooth },
+        best_reactive: if cfg.best_reactive < 0 { 0 } else { cfg.best_reactive },
+        best_switch: if cfg.best_switch < 0 { 0 } else { cfg.best_switch },
     }
     config_sync_fov(raw)
 }
@@ -207,8 +223,12 @@ pub fn config_set_game(cfg: AppConfig, new_game_idx: i32, keep_cm360: bool) -> A
         show_fps: safe.show_fps,
         fullscreen: safe.fullscreen,
         fps_cap: safe.fps_cap,
+        scenario_idx: safe.scenario_idx,
         round_duration_s: safe.round_duration_s,
         best_score: safe.best_score,
+        best_smooth: safe.best_smooth,
+        best_reactive: safe.best_reactive,
+        best_switch: safe.best_switch,
     })
 }
 
@@ -342,8 +362,12 @@ pub fn config_to_text(cfg: AppConfig) -> str {
     out.push("show_fps=${c.show_fps}\n")
     out.push("fullscreen=${c.fullscreen}\n")
     out.push("fps_cap=${c.fps_cap}\n")
+    out.push("scenario_idx=${c.scenario_idx}\n")
     out.push("round_duration_s=${c.round_duration_s}\n")
     out.push("best_score=${c.best_score}\n")
+    out.push("best_smooth=${c.best_smooth}\n")
+    out.push("best_reactive=${c.best_reactive}\n")
+    out.push("best_switch=${c.best_switch}\n")
     out
 }
 
@@ -404,10 +428,18 @@ fn apply_config_entry(cfg: AppConfig, key: str, val: str) -> AppConfig {
         c.fullscreen = parse_i32_or(val, c.fullscreen)
     } else if key == "fps_cap" {
         c.fps_cap = parse_i32_or(val, c.fps_cap)
+    } else if key == "scenario_idx" {
+        c.scenario_idx = parse_i32_or(val, c.scenario_idx)
     } else if key == "round_duration_s" {
         c.round_duration_s = parse_i32_or(val, c.round_duration_s)
     } else if key == "best_score" {
         c.best_score = parse_i32_or(val, c.best_score)
+    } else if key == "best_smooth" {
+        c.best_smooth = parse_i32_or(val, c.best_smooth)
+    } else if key == "best_reactive" {
+        c.best_reactive = parse_i32_or(val, c.best_reactive)
+    } else if key == "best_switch" {
+        c.best_switch = parse_i32_or(val, c.best_switch)
     }
     c
 }
@@ -446,6 +478,33 @@ pub fn config_load_file(path: str) -> AppConfig needs { std.sys.Fs } {
         }
     }
     config_from_text(text)
+}
+
+pub fn config_best_for(cfg: AppConfig, scenario_idx: i32) -> i32 {
+    match clamp_i32(scenario_idx, 0, SCENARIO_COUNT - 1) {
+        0 => cfg.best_score
+        1 => cfg.best_smooth
+        2 => cfg.best_reactive
+        _ => cfg.best_switch
+    }
+}
+
+pub fn config_set_best_for(mut cfg: AppConfig, scenario_idx: i32, score: i32) -> bool {
+    let idx = clamp_i32(scenario_idx, 0, SCENARIO_COUNT - 1)
+    if idx == 0 && score > cfg.best_score {
+        cfg.best_score = score
+        return true
+    } else if idx == 1 && score > cfg.best_smooth {
+        cfg.best_smooth = score
+        return true
+    } else if idx == 2 && score > cfg.best_reactive {
+        cfg.best_reactive = score
+        return true
+    } else if idx == 3 && score > cfg.best_switch {
+        cfg.best_switch = score
+        return true
+    }
+    false
 }
 
 pub fn config_save_file(path: str, cfg: AppConfig) -> bool needs { std.sys.Fs } {
