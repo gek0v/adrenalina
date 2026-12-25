@@ -20,6 +20,7 @@ DEFAULT_RESAMPLE_HZ = 250.0
 DEFAULT_SPARC_FC_HZ = 10.0
 DEFAULT_SPARC_AMP_TH = 0.05
 MAX_SPARC_FFT_SIZE = 16384
+MIN_VALID_DT_NS = 50_000  # 50 us: below 8 kHz (125 us); prevents batched QPC timestamp spikes
 
 
 def _safe_float(value: float, digits: int = 6) -> float:
@@ -40,7 +41,7 @@ def _angular_error_deg(cam_yaw: float, cam_pitch: float, tgt_yaw: float, tgt_pit
 def compute_angular_speed_profile(
     samples: Sequence[AdTelemSample],
 ) -> tuple[list[float], list[float]]:
-    """Compute camera angular speed (deg/s) and relative timestamps (s), skipping dt <= 0."""
+    """Compute camera angular speed (deg/s) and relative timestamps (s), skipping dt < 50 us."""
     if len(samples) < 2:
         return [], []
 
@@ -50,7 +51,7 @@ def compute_angular_speed_profile(
     prev = samples[0]
     for curr in samples[1:]:
         dt_ns = curr.t_ns - prev.t_ns
-        if dt_ns <= 0:
+        if dt_ns < MIN_VALID_DT_NS:
             continue
         dt_s = dt_ns * 1e-9
         dyaw = _wrap_delta_deg(curr.cam_yaw - prev.cam_yaw)

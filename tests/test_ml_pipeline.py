@@ -231,6 +231,7 @@ class TestFeatures(unittest.TestCase):
         samples = [
             AdTelemSample(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0),
             AdTelemSample(0, 0, 0, 5.0, 0.0, 0.0, 0.0, 0),  # duplicate t_ns -> skipped
+            AdTelemSample(5_000, 1, 0, 1.0, 0.0, 0.0, 0.0, 0),  # 5 us batched burst -> accumulated
             AdTelemSample(10_000_000, 1, 0, 2.0, 0.0, 0.0, 0.0, 0),  # 200 deg/s
             AdTelemSample(20_000_000, 1, 0, 4.0, 0.0, 0.0, 0.0, 0),  # 200 deg/s
         ]
