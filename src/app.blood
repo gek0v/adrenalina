@@ -335,9 +335,9 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             if menu.overlay_mode == OVERLAY_NONE && menu.tab == 3 && ui_wheel != 0 { extras_scen_wheel(mut menu, catalog, ui_wheel) }
             if (ex.sf.phase == SF_PHASE_SETUP || ex.sf.phase == SF_PHASE_RESULT) && (ui_pressed & 1) != 0 {
                 if sf_handle_app_click(mut ex, mut cfg, mut menu, catalog, mut mr, ui_x.to_f64(), ui_y.to_f64(), sw, sh, now_ns) == 1 {
-                    round_phase = PHASE_COUNTDOWN
-                    countdown_ns = COUNTDOWN_NS
-                    prev_countdown_sec = 3
+                    round_phase = PHASE_READY
+                    countdown_ns = 0
+                    prev_countdown_sec = 0
                     saved_round = false
                     lmb_down = false
                     rk = RoundKinematics { avg_sparc: 0.0, avg_ldlj: 0.0, flick_count: 0 }

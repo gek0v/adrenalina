@@ -141,17 +141,6 @@ priv fn motion_lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * motion_clamp01(t)
 }
 
-priv fn motion_soft_repel(pos: f64, half_ext: f64, mut vel: f64, accel: f64, dt: f64) {
-    let margin = half_ext * 0.85
-    if pos > margin && vel > 0.0 {
-        let frac = std.f64.min(1.0, (pos - margin) / std.f64.max(0.05, half_ext - margin))
-        vel = vel - accel * frac * dt
-    } else if pos < -margin && vel < 0.0 {
-        let frac = std.f64.min(1.0, (-pos - margin) / std.f64.max(0.05, half_ext - margin))
-        vel = vel + accel * frac * dt
-    }
-}
-
 pub fn map_step_motion_state(
     motion: str,
     half_w: f64,
@@ -195,13 +184,12 @@ pub fn map_step_motion_state(
     if motion == "linear" {
         if std.f64.abs(vx) < 0.001 {
             let spd = motion_lerp(sp_lo, sp_hi, u)
-            vx = if v >= 0.5 { spd } else { -spd }
+            vx = if x > hw * 0.5 { -spd } else if x < -hw * 0.5 { spd } else if v >= 0.5 { spd } else { -spd }
         }
         vy = 0.0
-        motion_soft_repel(x, hw, mut vx, sp_hi * 3.0 + 1.0, dt)
         x = x + vx * dt
-        if x > hw { x = hw; vx = -std.f64.max(sp_lo, std.f64.abs(vx)) }
-        else if x < -hw { x = -hw; vx = std.f64.max(sp_lo, std.f64.abs(vx)) }
+        if x >= hw { x = hw; vx = -std.f64.max(sp_lo, std.f64.abs(vx)) }
+        else if x <= -hw { x = -hw; vx = std.f64.max(sp_lo, std.f64.abs(vx)) }
         y = std.f64.clamp(y, -hh, hh)
         return
     }
@@ -247,18 +235,25 @@ pub fn map_step_motion_state(
     if motion == "strafe_smooth" {
         timer_s = timer_s - dt
         phase = phase + dt * (1.2 + sp_hi * 0.12)
-        if timer_s <= 0.0 {
-            let target_spd = motion_lerp(sp_lo, sp_hi, u)
-            let dir = if v >= 0.5 { 1.0 } else { -1.0 }
-            vx = vx + (dir * target_spd - vx) * 0.35
+        let min_spd = std.f64.max(0.5, sp_lo * 0.85)
+        if timer_s <= 0.0 || std.f64.abs(vx) < 0.05 {
+            let target_spd = std.f64.max(min_spd, motion_lerp(sp_lo, sp_hi, u))
+            let dir = if x > hw * 0.55 { -1.0 } else if x < -hw * 0.55 { 1.0 } else if v >= 0.5 { 1.0 } else { -1.0 }
+            vx = dir * target_spd
             timer_s = motion_lerp(sw_lo, sw_hi, v)
         }
-        motion_soft_repel(x, hw, mut vx, sp_hi * 6.0 + 4.0, dt)
+        // Smooth wall turn-around accelerates continuously toward center (never stalls at v=0).
+        if x > hw * 0.80 && vx > -min_spd {
+            vx = vx + (-min_spd - vx) * std.f64.min(1.0, dt * 6.0)
+        } else if x < -hw * 0.80 && vx < min_spd {
+            vx = vx + (min_spd - vx) * std.f64.min(1.0, dt * 6.0)
+        }
         let target_vy = std.f64.cos(phase) * (sp_lo * 0.25)
         vy = vy + (target_vy - vy) * std.f64.min(1.0, dt * 4.0)
         x = x + vx * dt
         y = y + vy * dt
-        if x > hw { x = hw; vx = -std.f64.abs(vx) } else if x < -hw { x = -hw; vx = std.f64.abs(vx) }
+        if x >= hw { x = hw; vx = -std.f64.max(min_spd, std.f64.abs(vx)); timer_s = motion_lerp(sw_lo, sw_hi, v) }
+        else if x <= -hw { x = -hw; vx = std.f64.max(min_spd, std.f64.abs(vx)); timer_s = motion_lerp(sw_lo, sw_hi, v) }
         if y > hh { y = hh; vy = -std.f64.abs(vy) } else if y < -hh { y = -hh; vy = std.f64.abs(vy) }
         return
     }

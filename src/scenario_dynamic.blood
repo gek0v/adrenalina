@@ -316,17 +316,18 @@ fn dyn_find_ray_hit(bots: [DynBot], dx: f64, dy: f64, dz: f64) -> Option<u64> {
 fn dyn_repel_axis(pos: f64, vel: f64, half: f64, repel: f64, strength: f64, dt_s: f64) -> (f64, f64) {
     let p = pos
     let v = vel
-    if p > half - repel && v > 0.0 {
+    let min_turn: f64 = 1.6
+    if p > half - repel && v > -min_turn {
         v -= ((p - (half - repel)) / repel) * strength * dt_s
-    } else if p < -half + repel && v < 0.0 {
+    } else if p < -half + repel && v < min_turn {
         v += (((-half + repel) - p) / repel) * strength * dt_s
     }
-    if p > half {
+    if p >= half {
         p = half
-        if v > 0.0 { v = -v }
-    } else if p < -half {
+        v = -std.f64.max(min_turn, std.f64.abs(v))
+    } else if p <= -half {
         p = -half
-        if v < 0.0 { v = -v }
+        v = std.f64.max(min_turn, std.f64.abs(v))
     }
     (p, v)
 }
@@ -366,24 +367,30 @@ fn dyn_move_bots(mut s: DynamicScenario, dt_s: f64) {
             b.switch_timer_s -= dt_s
             if b.switch_timer_s <= 0.0 {
                 let sign = if b.vx >= 0.0 { -1.0 } else { 1.0 }
-                let speed = (6.5 + 2.0 * dyn_rng_unit_f64(mut s)) * sm
+                let speed = (4.2 + 2.2 * dyn_rng_unit_f64(mut s)) * sm
                 b.vx = sign * speed
-                b.switch_timer_s = (0.28 + 0.57 * dyn_rng_unit_f64(mut s)) * tm
+                b.switch_timer_s = (0.38 + 0.44 * dyn_rng_unit_f64(mut s)) * tm
             }
-            b.vy = 1.05 * std.f64.sin(b.phase * 2.15) * sm
+            b.vy = 0.85 * std.f64.sin(b.phase * 2.15) * sm
             b.x += b.vx * dt_s
             b.y += b.vy * dt_s
             let half_w = std.f64.max(WALL_WIDTH * 0.5 - b.radius, 0.5)
             if (b.x > half_w - 0.6 && b.vx > 0.0) || (b.x < -half_w + 0.6 && b.vx < 0.0) {
                 b.vx = -b.vx
-                b.switch_timer_s = (0.28 + 0.57 * dyn_rng_unit_f64(mut s)) * tm
+                b.switch_timer_s = (0.38 + 0.44 * dyn_rng_unit_f64(mut s)) * tm
             }
             dyn_wall_repel_clamp(mut b, dt_s, 1.4, 0.9, 36.0)
         } else {
-            // SCENARIO_SWITCH: gentle linear horizontal strafes with target_collision = false.
+            // SCENARIO_SWITCH: clean linear horizontal strafes with elastic wall bounce.
+            let half_w = std.f64.max(WALL_WIDTH * 0.5 - b.radius, 0.5)
             b.x += b.vx * dt_s
-            b.y += b.vy * dt_s
-            dyn_wall_repel_clamp(mut b, dt_s, 1.3, 0.9, 18.0)
+            if b.x >= half_w {
+                b.x = half_w
+                b.vx = -std.f64.max(2.2 * sm, std.f64.abs(b.vx))
+            } else if b.x <= -half_w {
+                b.x = -half_w
+                b.vx = std.f64.max(2.2 * sm, std.f64.abs(b.vx))
+            }
         }
         s.bots[i] = b
     }

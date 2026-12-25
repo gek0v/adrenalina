@@ -90,10 +90,11 @@ pub fn handle_sf_finished_stage(
     rk = RoundKinematics { avg_sparc: 0.0, avg_ldlj: 0.0, flick_count: 0 }
     lmb_down = false
     if sfn == 1 {
-        round_phase = PHASE_COUNTDOWN
-        countdown_ns = COUNTDOWN_NS
-        prev_countdown_sec = 3
+        round_phase = PHASE_READY
+        countdown_ns = 0
+        prev_countdown_sec = 0
         saved_round = false
+        AdHost.set_cursor_locked(1)
     } else {
         round_phase = PHASE_FINISHED
         saved_round = true
@@ -117,9 +118,9 @@ pub fn poll_sf_result_state(
 ) needs { AdHost, AdAudio, std.sys.Fs } {
     let sfr = sf_poll_result_click(mut ex, mut cfg, mut menu, catalog, mut mr, sw, sh, now_ns)
     if sfr == 1 {
-        round_phase = PHASE_COUNTDOWN
-        countdown_ns = COUNTDOWN_NS
-        prev_countdown_sec = 3
+        round_phase = PHASE_READY
+        countdown_ns = 0
+        prev_countdown_sec = 0
         saved_round = false
         lmb_down = false
     } else if sfr == 2 {
