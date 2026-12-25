@@ -46,7 +46,7 @@ fn draw_label(x: f64, y: f64, text: str, r: f32, g: f32, b: f32) needs { AdHost 
     host_draw_str(x.to_f32(), y.to_f32(), 1.25, r, g, b, 1.0, text)
 }
 
-fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
+fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64, menu_open: bool) needs { AdHost } {
     // Top-center gameplay stats pill
     let pw: f64 = 468.0
     let ph: f64 = 48.0
@@ -108,26 +108,52 @@ fn draw_hud(cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk:
         AdHost.draw_rect(hx.to_f32(), (sh - 34.0).to_f32(), hw.to_f32(), 22.0, 0.04, 0.06, 0.09, 0.62)
         host_draw_str((hx + 14.0).to_f32(), (sh - 27.0).to_f32(), 1.0, 0.70, 0.78, 0.88, 0.95, hint)
 
-        let is_running = if cfg.scenario_idx == SCENARIO_STATIC { scen.running } else { dyn_scen.running }
-        let is_finished = if cfg.scenario_idx == SCENARIO_STATIC { scen.finished } else { dyn_scen.finished }
-        if !is_running && !is_finished {
-            let start_msg = if cfg.scenario_idx == SCENARIO_STATIC { "CLICK A TARGET TO START" } else { "HOLD LMB TO START (${scenario_name(cfg.scenario_idx)})" }
-            let sx = (sw - start_msg.len().to_f64() * 8.0 * 1.5) * 0.5
-            AdHost.draw_rect((sx - 16.0).to_f32(), (sh - 76.0).to_f32(), (start_msg.len().to_f64() * 12.0 + 32.0).to_f32(), 30.0, 0.05, 0.10, 0.14, 0.82)
-            host_draw_str(sx.to_f32(), (sh - 67.0).to_f32(), 1.5, 0.30, 0.90, 1.0, 1.0, start_msg)
+        let is_finished = round_phase == 3
+        if round_phase == 0 {
+            let title = "READY - ${scenario_name(cfg.scenario_idx)}"
+            let sub = "CLICK OR SPACE TO START"
+            let bw: f64 = 360.0
+            let bh: f64 = 78.0
+            let bx = (sw - bw) * 0.5
+            let by = (sh - bh) * 0.5
+            AdHost.draw_rect(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 0.05, 0.07, 0.11, 0.88)
+            AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 1.8, 0.22, 0.82, 0.98, 0.95)
+            let tw = title.len().to_f64() * 8.0 * 1.5
+            let sw2 = sub.len().to_f64() * 8.0 * 1.25
+            host_draw_str((bx + (bw - tw) * 0.5).to_f32(), (by + 18.0).to_f32(), 1.5, 0.30, 0.90, 1.0, 1.0, title)
+            host_draw_str((bx + (bw - sw2) * 0.5).to_f32(), (by + 48.0).to_f32(), 1.25, 0.88, 0.94, 1.0, 1.0, sub)
+        } else if round_phase == 1 {
+            let num: i32 = if countdown_s > 2.0 { 3 } else { if countdown_s > 1.0 { 2 } else { 1 } }
+            let bw: f64 = 160.0
+            let bh: f64 = 128.0
+            let bx = (sw - bw) * 0.5
+            let by = (sh - bh) * 0.5
+            let cr: f32 = if num == 1 { 0.35 } else { if num == 2 { 1.0 } else { 0.25 } }
+            let cg: f32 = if num == 1 { 0.98 } else { if num == 2 { 0.82 } else { 0.88 } }
+            let cb: f32 = if num == 1 { 0.62 } else { if num == 2 { 0.28 } else { 1.0 } }
+            AdHost.draw_rect(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 0.05, 0.07, 0.11, 0.86)
+            AdHost.draw_rect_border(bx.to_f32(), by.to_f32(), bw.to_f32(), bh.to_f32(), 2.2, cr, cg, cb, 0.98)
+            let dtxt = "$num"
+            let dx = bx + (bw - 8.0 * 6.0) * 0.5
+            host_draw_str(dx.to_f32(), (by + 24.0).to_f32(), 6.0, cr, cg, cb, 1.0, dtxt)
+            let lbl = "GET READY"
+            let lw = lbl.len().to_f64() * 8.0 * 1.25
+            host_draw_str((bx + (bw - lw) * 0.5).to_f32(), (by + 96.0).to_f32(), 1.25, 0.82, 0.90, 0.98, 1.0, lbl)
         }
 
-        // Crosshair (exact center)
-        let cc = crosshair_color_rgb(cfg.crosshair_color_idx)
-        let dot: i32 = if cfg.crosshair_style == 1 || cfg.crosshair_style == 2 { 1 } else { 0 }
-        AdHost.draw_crosshair(
-            cfg.crosshair_style,
-            cfg.crosshair_size.to_f32(),
-            cfg.crosshair_gap.to_f32(),
-            cfg.crosshair_thickness.to_f32(),
-            cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0,
-            dot, cfg.crosshair_outline
-        )
+        // Crosshair (exact center, hidden on ROUND DONE)
+        if !is_finished {
+            let cc = crosshair_color_rgb(cfg.crosshair_color_idx)
+            let dot: i32 = if cfg.crosshair_style == 1 || cfg.crosshair_style == 2 { 1 } else { 0 }
+            AdHost.draw_crosshair(
+                cfg.crosshair_style,
+                cfg.crosshair_size.to_f32(),
+                cfg.crosshair_gap.to_f32(),
+                cfg.crosshair_thickness.to_f32(),
+                cc.r.to_f32(), cc.g.to_f32(), cc.b.to_f32(), 1.0,
+                dot, cfg.crosshair_outline
+            )
+        }
 
         // End-of-round summary overlay with deterministic coach tip + telemetry badge
         if is_finished {
@@ -417,8 +443,8 @@ fn draw_tab2(cfg: AppConfig, perf: AdPerfStats, p: UiRect) needs { AdHost } {
     draw_button(p.x + 390.0, p.y + 432.0, 346.0, 34.0, "QUIT APP", false, false, true)
 }
 
-pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, sw: f64, sh: f64) needs { AdHost } {
-    draw_hud(cfg, scen, dyn_scen, rk, perf, saved_id, sw, sh, m.open)
+pub fn render_overlay(m: MenuState, cfg: AppConfig, scen: StaticScenario, dyn_scen: DynamicScenario, rk: RoundKinematics, perf: AdPerfStats, saved_id: i32, round_phase: i32, countdown_s: f64, sw: f64, sh: f64) needs { AdHost } {
+    draw_hud(cfg, scen, dyn_scen, rk, perf, saved_id, round_phase, countdown_s, sw, sh, m.open)
     if !m.open {
         return
     }

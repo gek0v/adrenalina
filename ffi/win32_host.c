@@ -214,6 +214,9 @@ static LRESULT CALLBACK ad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
+        case WM_PAINT:
+            ValidateRect(hwnd, NULL);
+            return 0;
         case WM_SIZE: {
             int32_t w = (int32_t)LOWORD(lParam), h = (int32_t)HIWORD(lParam);
             if (wParam != SIZE_MINIMIZED && w > 0 && h > 0) {
@@ -246,6 +249,13 @@ static LRESULT CALLBACK ad_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 ad_internal_logf(0, "WIN32", "Window activated");
             }
             ad_apply_cursor_lock();
+            return 0;
+        case WM_ACTIVATEAPP:
+            if (!wParam) {
+                g_focused = 0; g_ui_down = 0; g_raw_btn_down = 0;
+                ad_internal_logf(0, "WIN32", "App deactivated");
+                ad_apply_cursor_lock();
+            }
             return 0;
         case WM_MOUSEMOVE:
             g_ui_x = (int32_t)(int16_t)LOWORD(lParam); g_ui_y = (int32_t)(int16_t)HIWORD(lParam);
@@ -393,8 +403,8 @@ void ad_host_shutdown(void) {
 int32_t ad_host_poll(void) {
     ad_drain_raw_input_buffer();
     MSG msg;
-    while (PeekMessageW(&msg, NULL, 0, WM_INPUT - 1, PM_REMOVE) ||
-           PeekMessageW(&msg, NULL, WM_INPUT + 1, 0xFFFFFFFFu, PM_REMOVE)) {
+    // Drain ALL messages including WM_INPUT so Windows IsHungAppWindow never triggers on Alt-Tab.
+    for (int i = 0; i < 512 && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); ++i) {
         if (msg.message == WM_QUIT) g_running = 0;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -412,6 +422,7 @@ uint32_t ad_host_input_error_count(void) { return g_input_errors; }
 uint32_t ad_host_gpu_error_count(void) { return ad_d3d_error_count(); }
 int32_t ad_host_tearing_supported(void) { return ad_d3d_tearing(); }
 HWND ad_internal_hwnd(void) { return g_hwnd; }
+int32_t ad_internal_is_focused(void) { return g_focused; }
 void ad_internal_reapply_cursor_lock(void) { ad_apply_cursor_lock(); }
 uint64_t ad_internal_qpc_ns(void) { return ad_qpc_now_ns(); }
 

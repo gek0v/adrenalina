@@ -6,6 +6,7 @@
 #include "ad_host.h"
 
 extern HWND ad_internal_hwnd(void);
+extern int32_t ad_internal_is_focused(void);
 extern void ad_internal_reapply_cursor_lock(void);
 extern uint64_t ad_internal_qpc_ns(void);
 
@@ -67,7 +68,16 @@ void ad_host_wait_frame_cap(int32_t fps_cap) {
         g_cap_next_ns = 0;
         ad_internal_logf(0, "PERF", "FPS cap set to %d%s", fps_cap, fps_cap <= 0 ? " (unlimited)" : " Hz (hybrid sleep+spin)");
     }
-    if (fps_cap <= 0) return;
+    if (fps_cap <= 0) {
+        if (!ad_internal_is_focused()) Sleep(4);
+        return;
+    }
+    if (!ad_internal_is_focused()) {
+        // Yield cleanly while tabbed out instead of spinning CPU during Alt-Tab transitions.
+        Sleep(4);
+        g_cap_next_ns = 0;
+        return;
+    }
 
     uint64_t period_ns = 1000000000ULL / (uint64_t)fps_cap;
     uint64_t now_ns = ad_internal_qpc_ns();
