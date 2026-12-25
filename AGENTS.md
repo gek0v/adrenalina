@@ -5,7 +5,7 @@ Short router for this repository (`pstack` + `Blood 0.0.22`). Keep `<= 60` lines
 ## Project Scope
 - **Windows-only** FPS aim trainer built from scratch in **Blood** (`adrenalina`).
 - High-frequency raw mouse telemetry (1k-8kHz), kinematic defect diagnosis, adaptive ML curriculum, and exact `cm/360` cross-game sensitivity conversion.
-- Current phase: **Phase 4 — 4 scenarios (`1w6ts`, `Smoothbot`, `Reactive`, `PatTS`) + `waveOut` PCM audio + SPARC/LDLJ kinematics + `.adraw` telemetry + Python ML coach (`ml/`)**.
+- Current phase: **Phase 5 (`v0.1.0`) — 4 scenarios (`1w6ts`, `Smoothbot`, `Reactive`, `PatTS`) + `waveOut` PCM/BPM audio + SPARC/LDLJ + `.adraw`/`.admap` + `HISTORY` + native `--demo` + Python ML coach (`ml/`)**.
 
 ## Key Documents
 - Overview & roadmap: `docs/research/00-overview-and-roadmap.md`

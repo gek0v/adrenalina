@@ -1,0 +1,32 @@
+name: Community .admap Submission
+description: Suggest or contribute a validated .admap v1 scenario.
+title: "[Map]: "
+labels: ["map"]
+body:
+  - type: dropdown
+    id: pillar
+    attributes:
+      label: Training Pillar
+      options:
+        - CLICKING
+        - TRACKING
+        - REACTIVITY
+        - SWITCHING
+    validations:
+      required: true
+  - type: textarea
+    id: content
+    attributes:
+      label: .admap file content
+      description: Paste your validated `maps/<id>.admap` content (see docs/MAP_FORMAT.md).
+      render: ini
+    validations:
+      required: true
+  - type: input
+    id: validation
+    attributes:
+      label: Validation output
+      description: Output of `python scripts/validate_maps.py maps/<id>.admap`
+      placeholder: "MAP VALIDATE OK (1 map)"
+    validations:
+      required: true

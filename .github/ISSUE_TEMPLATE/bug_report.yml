@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a crash, input/latency bug, rendering issue, or math error in adrenalina.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please attach relevant lines from `logs/adrenalina_debug.log` if available (never attach personal secrets).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch adrenalina with ...
+        2. Switch to scenario ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: System & Input Setup
+      description: Windows version, GPU, monitor Hz, mouse polling rate (Hz), DPI, commit SHA.
+      placeholder: "Windows 11, RTX 4070, 240Hz, 4000Hz mouse, 800 DPI, commit e3350dd"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / screenshots
+      description: Paste snippets from `logs/adrenalina_debug.log` or attach a screenshot.
+      render: text

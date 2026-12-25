@@ -1,0 +1,3 @@
+// Windows application icon resource for adrenalina.
+// Compile with: llvm-rc ffi/adrenalina.rc  OR  windres ffi/adrenalina.rc -O coff -o build/adrenalina_res.o
+101 ICON "../assets/adrenalina.ico"

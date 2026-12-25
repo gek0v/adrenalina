@@ -1,0 +1,297 @@
+namespace adrenalina
+
+// Native smooth autopilot showcase mode (--demo / --demo-mute).
+// Zero external input injection, zero CV jitter: aims straight at engine targets
+// using minimum-jerk S-curves so demo captures are buttery-smooth and 100% accurate.
+
+pub const DEMO_STAGE_SCENARIOS: i32 = 0
+pub const DEMO_STAGE_STATIC: i32 = 1
+pub const DEMO_STAGE_SMOOTH: i32 = 2
+pub const DEMO_STAGE_REACTIVE: i32 = 3
+pub const DEMO_STAGE_SWITCH: i32 = 4
+pub const DEMO_STAGE_SENS: i32 = 5
+pub const DEMO_STAGE_VISUALS: i32 = 6
+pub const DEMO_STAGE_HISTORY: i32 = 7
+pub const DEMO_STAGE_DONE: i32 = 8
+
+pub struct DemoState {
+    pub active: bool
+    pub mute: bool
+    pub stage: i32
+    pub stage_s: f64
+    pub stage_entered: bool
+    pub flicking: bool
+    pub flick_t: f64
+    pub flick_dur: f64
+    pub start_yaw: f64
+    pub start_pitch: f64
+    pub goal_yaw: f64
+    pub goal_pitch: f64
+    pub dwell_s: f64
+    pub locked_id: u64
+}
+
+pub fn demo_new(active: bool, mute: bool) -> DemoState {
+    DemoState {
+        active: active,
+        mute: mute,
+        stage: DEMO_STAGE_SCENARIOS,
+        stage_s: 0.0,
+        stage_entered: false,
+        flicking: false,
+        flick_t: 0.0,
+        flick_dur: 0.24,
+        start_yaw: 0.0,
+        start_pitch: 0.0,
+        goal_yaw: 0.0,
+        goal_pitch: 0.0,
+        dwell_s: 0.0,
+        locked_id: 0,
+    }
+}
+
+/// 5th-order minimum-jerk easing curve: zero velocity & zero acceleration at endpoints.
+pub fn demo_min_jerk(t: f64) -> f64 {
+    let u = std.f64.clamp(t, 0.0, 1.0)
+    let u2 = u * u
+    let u3 = u2 * u
+    u3 * (10.0 + u * (-15.0 + 6.0 * u))
+}
+
+pub fn demo_wrap_yaw(deg: f64) -> f64 {
+    let y = deg
+    while y > 180.0 { y -= 360.0 }
+    while y < -180.0 { y += 360.0 }
+    y
+}
+
+pub fn demo_ang_of(x: f64, y: f64, z: f64) -> AngPos {
+    AngPos {
+        yaw: rad_to_deg(std.f64.atan2(x, z)),
+        pitch: rad_to_deg(std.f64.atan2(y, std.f64.hypot(x, z))),
+    }
+}
+
+pub fn demo_stage_duration(stage: i32) -> f64 {
+    match stage {
+        0 => 1.8  // SCENARIOS tab overview
+        1 => 7.2  // 1w6ts static clicking (100% ACC smooth flicks)
+        2 => 6.0  // Smoothbot smooth tracking (~99% ToT)
+        3 => 6.0  // Reactive strafes tracking
+        4 => 6.5  // PatTS target switching chains
+        5 => 1.8  // SENS & FOV tab
+        6 => 1.8  // VISUALS tab
+        7 => 2.2  // HISTORY tab
+        _ => 0.0
+    }
+}
+
+priv fn demo_pick_static_target(scen: StaticScenario) -> Option<(u64, AngPos)> {
+    let best_d: f64 = 1000000000.0
+    let best_id: u64 = 0
+    let best_ang = AngPos { yaw: 0.0, pitch: 0.0 }
+    let found = false
+    for i in 0..scen.targets.len() {
+        let t = scen.targets[i]
+        if !t.active {
+            continue
+        }
+        let a = demo_ang_of(t.x, t.y, t.z)
+        let d = std.f64.hypot(demo_wrap_yaw(a.yaw - scen.cam_yaw_deg), a.pitch - scen.cam_pitch_deg)
+        if d < best_d {
+            best_d = d
+            best_id = t.id
+            best_ang = a
+            found = true
+        }
+    }
+    if found { .Some((best_id, best_ang)) } else { .None }
+}
+
+priv fn demo_find_bot_by_id(dyn_scen: DynamicScenario, id: u64) -> Option<AngPos> {
+    if id == 0 {
+        return .None
+    }
+    for i in 0..dyn_scen.bots.len() {
+        let b = dyn_scen.bots[i]
+        if b.active && b.id == id {
+            return .Some(demo_ang_of(b.x, b.y, b.z))
+        }
+    }
+    .None
+}
+
+priv fn demo_pick_nearest_bot(dyn_scen: DynamicScenario) -> Option<(u64, AngPos)> {
+    let best_d: f64 = 1000000000.0
+    let best_id: u64 = 0
+    let best_ang = AngPos { yaw: 0.0, pitch: 0.0 }
+    let found = false
+    for i in 0..dyn_scen.bots.len() {
+        let b = dyn_scen.bots[i]
+        if !b.active {
+            continue
+        }
+        let a = demo_ang_of(b.x, b.y, b.z)
+        let d = std.f64.hypot(demo_wrap_yaw(a.yaw - dyn_scen.cam_yaw_deg), a.pitch - dyn_scen.cam_pitch_deg)
+        if d < best_d {
+            best_d = d
+            best_id = b.id
+            best_ang = a
+            found = true
+        }
+    }
+    if found { .Some((best_id, best_ang)) } else { .None }
+}
+
+priv fn demo_begin_flick(mut d: DemoState, cur_yaw: f64, cur_pitch: f64, goal: AngPos, min_dur: f64, per_deg: f64, max_dur: f64) {
+    let dy = demo_wrap_yaw(goal.yaw - cur_yaw)
+    let dp = goal.pitch - cur_pitch
+    let dist = std.f64.hypot(dy, dp)
+    d.flicking = true
+    d.flick_t = 0.0
+    d.flick_dur = std.f64.clamp(min_dur + dist * per_deg, min_dur, max_dur)
+    d.start_yaw = cur_yaw
+    d.start_pitch = cur_pitch
+    d.goal_yaw = cur_yaw + dy
+    d.goal_pitch = goal.pitch
+}
+
+/// Advances the demo choreography & autopilot camera for the current frame.
+/// Returns (should_fire_static, lmb_down_dynamic, switch_scenario_to, should_quit).
+pub fn demo_tick(
+    mut d: DemoState,
+    dt_s: f64,
+    mut cfg: AppConfig,
+    mut menu: MenuState,
+    mut scen: StaticScenario,
+    mut dyn_scen: DynamicScenario,
+    mut round_phase: i32,
+    mut countdown_ns: u64
+) -> (bool, bool, i32, bool) {
+    if !d.active {
+        return (false, false, -1, false)
+    }
+    let step_s = std.f64.clamp(dt_s, 0.0, 0.05)
+    let switch_to: i32 = -1
+    let fire_static = false
+    let hold_lmb = false
+
+    if !d.stage_entered {
+        d.stage_entered = true
+        d.stage_s = 0.0
+        d.flicking = false
+        d.dwell_s = 0.0
+        d.locked_id = 0
+        countdown_ns = 0
+        if d.stage == DEMO_STAGE_SCENARIOS {
+            menu.open = true
+            menu.tab = 3
+            cfg.scenario_idx = SCENARIO_STATIC
+        } else if d.stage == DEMO_STAGE_STATIC {
+            menu.open = false
+            cfg.scenario_idx = SCENARIO_STATIC
+            switch_to = SCENARIO_STATIC
+            round_phase = 2
+            d.dwell_s = 0.18
+        } else if d.stage == DEMO_STAGE_SMOOTH {
+            menu.open = false
+            cfg.scenario_idx = SCENARIO_SMOOTH
+            switch_to = SCENARIO_SMOOTH
+            round_phase = 2
+        } else if d.stage == DEMO_STAGE_REACTIVE {
+            menu.open = false
+            cfg.scenario_idx = SCENARIO_REACTIVE
+            switch_to = SCENARIO_REACTIVE
+            round_phase = 2
+        } else if d.stage == DEMO_STAGE_SWITCH {
+            menu.open = false
+            cfg.scenario_idx = SCENARIO_SWITCH
+            switch_to = SCENARIO_SWITCH
+            round_phase = 2
+        } else if d.stage == DEMO_STAGE_SENS {
+            menu.open = true
+            menu.tab = 0
+        } else if d.stage == DEMO_STAGE_VISUALS {
+            menu.open = true
+            menu.tab = 1
+        } else if d.stage == DEMO_STAGE_HISTORY {
+            menu.open = true
+            menu.tab = 4
+        } else {
+            return (false, false, -1, true)
+        }
+    }
+
+    // Active gameplay autopilot
+    if d.stage == DEMO_STAGE_STATIC && switch_to < 0 {
+        if d.dwell_s > 0.0 {
+            d.dwell_s -= step_s
+        } else if !d.flicking {
+            if demo_pick_static_target(scen) is .Some((tid, ang)) {
+                d.locked_id = tid
+                demo_begin_flick(mut d, scen.cam_yaw_deg, scen.cam_pitch_deg, ang, 0.16, 0.011, 0.34)
+            }
+        } else {
+            d.flick_t += step_s / std.f64.max(d.flick_dur, 0.05)
+            let s = demo_min_jerk(d.flick_t)
+            scen.cam_yaw_deg = demo_wrap_yaw(d.start_yaw + (d.goal_yaw - d.start_yaw) * s)
+            scen.cam_pitch_deg = std.f64.clamp(d.start_pitch + (d.goal_pitch - d.start_pitch) * s, -85.0, 85.0)
+            if d.flick_t >= 1.0 {
+                // Exact dead-center lock -> guaranteed 100.0% accuracy
+                scen.cam_yaw_deg = demo_wrap_yaw(d.goal_yaw)
+                scen.cam_pitch_deg = std.f64.clamp(d.goal_pitch, -85.0, 85.0)
+                d.flicking = false
+                fire_static = true
+                d.dwell_s = 0.055
+            }
+        }
+    } else if (d.stage == DEMO_STAGE_SMOOTH || d.stage == DEMO_STAGE_REACTIVE) && switch_to < 0 {
+        if demo_pick_nearest_bot(dyn_scen) is .Some((_, ang)) {
+            let dy = demo_wrap_yaw(ang.yaw - dyn_scen.cam_yaw_deg)
+            let dp = ang.pitch - dyn_scen.cam_pitch_deg
+            // Smoothbot: silky dead-center lock; Reactive: slightly looser pursuit so reversals look natural
+            let k = if d.stage == DEMO_STAGE_SMOOTH { 24.0 } else { 15.5 }
+            let alpha = 1.0 - std.f64.exp(-k * step_s)
+            dyn_scen.cam_yaw_deg = demo_wrap_yaw(dyn_scen.cam_yaw_deg + dy * alpha)
+            dyn_scen.cam_pitch_deg = std.f64.clamp(dyn_scen.cam_pitch_deg + dp * alpha, -85.0, 85.0)
+            hold_lmb = true
+        }
+    } else if d.stage == DEMO_STAGE_SWITCH && switch_to < 0 {
+        let locked_opt = demo_find_bot_by_id(dyn_scen, d.locked_id)
+        if locked_opt is .Some(ang) {
+            if d.flicking {
+                let dy_goal = demo_wrap_yaw(ang.yaw - d.start_yaw)
+                d.goal_yaw = d.start_yaw + dy_goal
+                d.goal_pitch = ang.pitch
+                d.flick_t += step_s / std.f64.max(d.flick_dur, 0.05)
+                let s = demo_min_jerk(d.flick_t)
+                dyn_scen.cam_yaw_deg = demo_wrap_yaw(d.start_yaw + (d.goal_yaw - d.start_yaw) * s)
+                dyn_scen.cam_pitch_deg = std.f64.clamp(d.start_pitch + (d.goal_pitch - d.start_pitch) * s, -85.0, 85.0)
+                if d.flick_t >= 1.0 {
+                    d.flicking = false
+                    hold_lmb = true
+                }
+            } else {
+                let dy = demo_wrap_yaw(ang.yaw - dyn_scen.cam_yaw_deg)
+                let dp = ang.pitch - dyn_scen.cam_pitch_deg
+                let alpha = 1.0 - std.f64.exp(-26.0 * step_s)
+                dyn_scen.cam_yaw_deg = demo_wrap_yaw(dyn_scen.cam_yaw_deg + dy * alpha)
+                dyn_scen.cam_pitch_deg = std.f64.clamp(dyn_scen.cam_pitch_deg + dp * alpha, -85.0, 85.0)
+                hold_lmb = true
+            }
+        } else if demo_pick_nearest_bot(dyn_scen) is .Some((bid, ang)) {
+            d.locked_id = bid
+            demo_begin_flick(mut d, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, ang, 0.14, 0.010, 0.30)
+        }
+    }
+
+    d.stage_s += step_s
+    if d.stage_s >= demo_stage_duration(d.stage) {
+        d.stage += 1
+        d.stage_entered = false
+        if d.stage >= DEMO_STAGE_DONE {
+            return (fire_static, hold_lmb, switch_to, true)
+        }
+    }
+    (fire_static, hold_lmb, switch_to, false)
+}

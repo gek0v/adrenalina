@@ -1,0 +1,35 @@
+name: Feature Request
+description: Propose a new scenario mechanic, kinematic metric, ML feature, or UI improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Note: `adrenalina` stays local-first, zero-bloat, and game-agnostic (no cloud chat, accounts, cosmetics, or game-specific training centers).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or training need
+      description: What bottleneck or workflow does this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the feature, formulas, or UX clearly.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Core Engine / Input Latency (src/, ffi/)
+        - Scenarios & .admap (maps/)
+        - Kinematics & Telemetry (src/, ffi/)
+        - Offline ML Coach (ml/)
+        - UI / Brand / Docs
+    validations:
+      required: true

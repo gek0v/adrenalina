@@ -343,6 +343,28 @@ int32_t ad_host_init(int32_t width, int32_t height) {
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = ad_wnd_proc;
     wc.hInstance = hinst;
+    HICON app_icon_big = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    HICON app_icon_sm  = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    if (!app_icon_big) {
+        app_icon_big = (HICON)LoadImageW(NULL, L"assets/adrenalina.ico", IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+    }
+    if (!app_icon_sm) {
+        app_icon_sm = (HICON)LoadImageW(NULL, L"assets/adrenalina.ico", IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+    }
+    if (!app_icon_big) {
+        wchar_t exe_path[MAX_PATH];
+        DWORD n = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            wchar_t* slash = wcsrchr(exe_path, L'\\');
+            if (slash) {
+                wcscpy_s(slash + 1, (size_t)(MAX_PATH - (slash + 1 - exe_path)), L"..\\assets\\adrenalina.ico");
+                app_icon_big = (HICON)LoadImageW(NULL, exe_path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+                if (!app_icon_sm) app_icon_sm = (HICON)LoadImageW(NULL, exe_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+            }
+        }
+    }
+    wc.hIcon = app_icon_big;
+    wc.hIconSm = app_icon_sm ? app_icon_sm : app_icon_big;
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.lpszClassName = L"AdrenalinaWindowClass";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
@@ -363,6 +385,8 @@ int32_t ad_host_init(int32_t width, int32_t height) {
         ad_host_shutdown();
         return -2;
     }
+    if (app_icon_big) SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)app_icon_big);
+    if (app_icon_sm || app_icon_big) SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)(app_icon_sm ? app_icon_sm : app_icon_big));
 
     RAWINPUTDEVICE rid = { 0x01, 0x02, 0, g_hwnd };
     if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) {

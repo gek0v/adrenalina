@@ -62,6 +62,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     let start_tab: i32 = 0
     let validate_path: str = ""
     let next_is_map = false
+    let demo_mode = false
+    let demo_mute = false
     for i in 0..args.len() {
         let a = args[i].clone()
         if next_is_map {
@@ -69,6 +71,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             next_is_map = false
         } else if a == "--cli" {
             cli_mode = true
+        } else if a == "--demo" {
+            demo_mode = true
+        } else if a == "--demo-mute" {
+            demo_mode = true
+            demo_mute = true
         } else if a == "--menu" {
             start_menu = true
         } else if a == "--tab-visuals" {
@@ -97,7 +104,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         return 0
     }
     provide { AdHost, AdTelem, AdAudio, AdMusic } {
-        run_app(start_menu, start_tab)
+        run_app_ex(start_menu, start_tab, demo_mode, demo_mute)
     }
 }
 

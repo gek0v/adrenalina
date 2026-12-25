@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation & Roadmap
+    url: https://github.com/gek0v/adrenalina/blob/master/docs/research/00-overview-and-roadmap.md
+    about: Read the architecture, kinematic theory, and roadmap before opening a proposal.
+  - name: Map Format Specification (.admap v1)
+    url: https://github.com/gek0v/adrenalina/blob/master/docs/MAP_FORMAT.md
+    about: Learn how to design and validate custom scenarios.

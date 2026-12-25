@@ -1,89 +1,97 @@
-# 00 — Resumen Ejecutivo y Hoja de Ruta (`aim-coach-ml`)
+# 00 — Resumen Ejecutivo y Hoja de Ruta (`adrenalina`)
 
 Fecha: 2026-12-25  
-Estado: **Investigación técnica inicial completada (pre-implementación)**
+Estado: **Fase 5 completada — hoja de ruta ampliada hasta Fase 9 (análisis Aimlabs+ y KovaaK's)**
 
 ## Objetivo del Proyecto
 
-Construir un entrenador de puntería para FPS inspirado en **KovaaK's** y **Aim Lab**, con tres pilares diferenciadores:
+Construir un entrenador de puntería para FPS en **Windows** escrito desde cero en **Blood `0.0.22`** (`adrenalina`), combinando:
 
-1. **Telemetría cinemática completa** de cada movimiento de ratón (alta frecuencia, 1000–8000 Hz) y del estado exacto de cada blanco.
-2. **Entrenamiento guiado por ML/IA** que diagnostique defectos concretos (overshoot, micro-correcciones lentas, retardo de fase en tracking, asimetría muñeca/brazo, fatiga) y adapte automáticamente los escenarios para aprovechar al máximo cada minuto.
-3. **Sistema exacto de sensibilidad (`cm/360`)** que permita copiar la sensibilidad real de cualquier FPS popular, compensar desviación de DPI y escalar miras/ADS con *Monitor Distance Matching*.
+1. **Ligereza y rigor crudo (estilo KovaaK's):** cero GC, latencia mínima determinista (`GetRawInputBuffer` + `QPC` + D3D11 flip-model), telemetría cruda sin pérdida (1000–8000 Hz) y contexto físico estricto.
+2. **Diagnóstico e IA adaptativa (lo mejor de Aimlabs+):** estadísticas post-partida accionables (`RESULTS+`), coach adaptativo basado en cinemática real, generación procedural de `.admap` y calibración empírica de sensibilidad.
+3. **Sistema exacto de sensibilidad (`cm/360`):** copia fiel desde cualquier FPS popular, futura calibración física de DPI real y escalado ADS con *Monitor Distance Matching*.
 
 ---
 
-## Síntesis de los 3 Bloques de Investigación
+## Síntesis de los Documentos de Investigación
 
 | Bloque | Documento | Conclusión Principal |
 | :--- | :--- | :--- |
-| **1. Cómo hacerlo (Plataforma / Motor)** | [01-platform-and-engine.md](01-platform-and-engine.md) | **Recomendación principal: Motor propio ligero en Rust (`SDL3` + `wgpu`)** para Windows/Linux, con lectura por lotes Win32 `GetRawInputBuffer` + reloj `QPC` y cero overhead de GC/hilos intermedios. **Alternativa más rápida para MVP:** **Godot 4** (con `use_accumulated_input = false`). La **Web** sirve como *companion* / dashboard / mini-demo, no como motor principal si quieres fidelidad real de 1000–8000 Hz. |
-| **2. Qué medir y cómo usar ML** | [02-telemetry-and-ml.md](02-telemetry-and-ml.md) | Guardar el flujo crudo (`t_ns`, `dx`, `dy`, botones, pose del blanco, pose de cámara, frame present) en formato binario compacto (exportable a Parquet/Arrow). Extraer métricas validadas científicamente (**RT/MT**, **submovimientos**, **overshoot/undershoot**, **SPARC** de Balasubramanian, **Jerk adimensional**, **RMSE de tracking dividido en lag y ganancia**). Plantear la IA en **4 capas progresivas** (diagnóstico determinista → IRT/Glicko + clustering → bandits contextuales / *Challenge Point* → modelos secuenciales ONNX locales). |
-| **3. Sensibilidad y `cm/360`** | [03-sensitivity-and-cm360.md](03-sensitivity-and-cm360.md) | Fórmula universal exacta `cm/360 = 914.4 / (DPI * sens * yaw)`. Tabla verificada para Valorant, CS2, Apex, Overwatch 2, Call of Duty, Rainbow Six Siege (incl. `MouseSensitivityMultiplierUnit`) y Fortnite. Añadir **MDM (0% Focal Length / 100%)** para ADS/FOV y una prueba física de calibración de DPI real. |
+| **1. Plataforma y Motor** | [01-platform-and-engine.md](01-platform-and-engine.md) | Requisitos de latencia mínima, lectura por lotes Win32 `GetRawInputBuffer` + reloj `QPC` y rechazo de Web como motor principal para 1k–8kHz. |
+| **2. Telemetría y ML** | [02-telemetry-and-ml.md](02-telemetry-and-ml.md) | Flujo crudo (`t_ns`, `dx`, `dy`, botones, cámara, blanco), métricas validadas (**RT/MT**, **submovimientos**, **overshoot/undershoot**, **SPARC**, **LDLJ**, **RMSE/lag**) e IA en 4 capas progresivas. |
+| **3. Sensibilidad y `cm/360`** | [03-sensitivity-and-cm360.md](03-sensitivity-and-cm360.md) | Fórmula universal `cm/360 = 914.4 / (DPI * sens * yaw)`, tabla verificada multi-juego, **MDM (0% / 100%)** para ADS/FOV y calibración física de DPI real. |
 | **4. Arquitectura Windows (Blood)** | [04-blood-windows-architecture.md](04-blood-windows-architecture.md) | Decisión cerrada: solo Windows, core puro en **Blood `0.0.22`** (`adrenalina`) + shim C Win32 mínimo (`GetRawInputBuffer`, `QPC`, D3D11/DXGI flip-model). |
-| **5a. Escenarios (Clicking y Tracking)** | [05a-canonical-aim-scenarios-clicking-tracking.md](05a-canonical-aim-scenarios-clicking-tracking.md) | Catálogo canónico (*Static*, *Dynamic/Linear*, *Smooth/Control*, *Reactive*) con reglas Voltaic S5 (*parallel walls*, *wall repel*, *reload modificado*, *collision off*, *gauntlet*), especificaciones de réplica y enlaces verificados. |
-| **5b. Escenarios (TS, Movement y `ScenarioSpec`)** | [05b-canonical-aim-scenarios-switching-movement.md](05b-canonical-aim-scenarios-switching-movement.md) | Catálogo de *Target Switching*, *Movement/Strafe/Dodge/TacFPS*, esquema declarativo `ScenarioSpec` en Blood y orden prioritario de implementación (Fase 2 → 3). |
-| **6. Comunidades, Rutinas y Autores** | [06-aim-communities-and-routines.md](06-aim-communities-and-routines.md) | Fuentes verificadas de Voltaic, Revosect (comparativa vs VT), Aimer7/Tammas, Bardoz, Viscose, MattyOW, PureG, hnA TacFPS, Minigod, West Proter, KovaaK's Wiki y Aimlabs, con reglas accionables para `adrenalina`. |
-| **7. Fundamentos Científicos** | [07-aim-theory-and-science.md](07-aim-theory-and-science.md) | Traducción directa de Fitts (1954), Woodworth/Meyer/Elliott, *Challenge Point* (2004), *Contextual Interference* (1979), *Deliberate Practice* (1993), SPARC y *tension lockout* a heurísticas y currículo adaptativo. |
+| **5a. Escenarios (Clicking y Tracking)** | [05a-canonical-aim-scenarios-clicking-tracking.md](05a-canonical-aim-scenarios-clicking-tracking.md) | Catálogo canónico (*Static*, *Dynamic/Linear*, *Smooth/Control*, *Reactive*) con reglas Voltaic S5 (*parallel walls*, *wall repel*, *collision off*). |
+| **5b. Escenarios (TS, Movement y `ScenarioSpec`)** | [05b-canonical-aim-scenarios-switching-movement.md](05b-canonical-aim-scenarios-switching-movement.md) | Catálogo de *Target Switching*, *Movement/Strafe/Dodge/TacFPS* y esquema declarativo. |
+| **6. Comunidades, Rutinas y Autores** | [06-aim-communities-and-routines.md](06-aim-communities-and-routines.md) | Fuentes verificadas de Voltaic, Revosect, Aimer7/Tammas, Bardoz, Viscose, MattyOW, PureG, hnA, Minigod, West Proter, KovaaK's Wiki y Aimlabs. |
+| **7. Fundamentos Científicos** | [07-aim-theory-and-science.md](07-aim-theory-and-science.md) | Traducción directa de Fitts, Woodworth/Meyer/Elliott, *Challenge Point*, *Contextual Interference*, *Deliberate Practice*, SPARC y *tension lockout*. |
+| **8. Gap Analysis Aimlabs+ y KovaaK's** | [08-aimlabs-plus-and-kovaaks-gap-analysis.md](08-aimlabs-plus-and-kovaaks-gap-analysis.md) | Filtro explícito de producto: qué incluir (Discovery/adaptatividad, Sensitivity Finder empírico, Results+, datos crudos/contexto de KovaaK's) y qué excluir (juegos concretos, chat, cosméticos/créditos). |
 
 ---
 
-## Arquitectura Objetivo Recomendada (Visión)
+## Arquitectura Actual y Objetivo
 
 ```mermaid
 flowchart LR
-    M["Raton 1k-8kHz"] --> RAW["Hilo Input Nativo (GetRawInputBuffer + QPC)"]
-    RAW --> RING["Ring Buffer Lock-Free"]
-    RING --> SIM["Core 3D + Escenarios (Rust + wgpu / SDL3)"]
-    RING --> LOG["Logger Binario -> Parquet/Arrow (local-first)"]
-    SENS["Motor Sensibilidad (cm/360 + MDM + Calibrador DPI)"] --> SIM
-    LOG --> FEAT["Extractor Cinematico (SPARC, Submov, Overshoot, Lag)"]
-    FEAT --> ML["Pipeline ML (Python train -> ONNX local via ort)"]
-    ML --> COACH["Planificador Curricular (Bandit / IRT / Defect Report)"]
-    COACH --> SIM
+    M["Raton 1k-8kHz"] --> RAW["Shim Win32 (GetRawInputBuffer + QPC)"]
+    RAW --> SIM["Core Blood 0.0.22 + D3D11 Flip-Model"]
+    MAPS["maps/*.admap + validate_maps.py"] --> SIM
+    SENS["cm/360 + FOV (Futuro: DPI Calib + MDM)"] --> SIM
+    SIM --> LOG["Telemetria .adraw (ADR1) + sessions.csv"]
+    LOG --> FEAT["ml/features.py (SPARC, LDLJ, Lag, Fatiga)"]
+    FEAT --> COACH["ml/coach_ml.py (Glicko-2-lite + UCB1)"]
+    COACH --> GEN["Fase 7: Generador .admap + UI Coach"]
+    GEN --> MAPS
 ```
 
-**Por qué encaja con un proyecto personal ambicioso:**
-- Un aim trainer requiere **geometría 3D muy simple** (esferas, cápsulas, planos, retícula, shaders limpios de alto contraste), por lo que **NO necesitas** los 100 GB de subsistemas pesados de Unreal Engine 5.
-- A cambio, necesitas **lo que los motores comerciales esconden**: latencia mínima determinista, timestamps de microsegundos en cada paquete de ratón, export limpio de telemetría e integración directa con pipelines ML.
-- El **stack Python (offline/entrenamiento)** + **ONNX Runtime local (`ort` en Rust)** te da lo mejor de ambos mundos: ecosistema ML estándar (scikit-learn, PyTorch, Polars, DuckDB) e inferencia instantánea sin nube y sin latencia en el juego.
+**Ventaja clave sobre motores comerciales:** geometría 3D ligera, arranque nativo sin GC, timestamps `QPC` en cada muestra cruda, telemetría abierta local-first (`.adraw` + CSV) y un pipeline Python desacoplado del bucle crítico de render/input.
 
 ---
 
-## Hoja de Ruta Propuesta por Fases
+## Hoja de Ruta Real y Próximas Fases
 
-### Fase 0 — Decisiones y Fundación (Actual)
-- Elegir plataforma final (**Rust + `SDL3`/`wgpu`** vs **Godot 4** vs **Unity**).
-- Definir juegos prioritarios para el conversor de sensibilidad y nombre definitivo del proyecto.
+### Completadas (Fases 0–5)
+- **Fase 0 — Fundación e investigación (`DEC-001`..`DEC-006`):** `pstack`, layout Blood `0.0.22` (`adrenalina`), docs 00–07 y stack Windows cerrado.
+- **Fase 1 — Core matemático (`sensitivity` + `kinematics`):** conversión exacta `cm/360`, descomposición de flicks, eficiencia de trayectoria y RMSE.
+- **Fase 2 — Motor Win32/D3D11 y *Static Clicking* (`DEC-007`..`DEC-008`):** `GetRawInputBuffer`, `QPC`, D3D11 flip-model con `ALLOW_TEARING`, menú de ajustes, fullscreen sin bordes y limitador FPS pre-input de baja latencia.
+- **Fase 3 — 4 Escenarios + Telemetría `.adraw` (`DEC-009`):** `1w6ts`, `Smoothbot`, `Reactive Strafes` y `PatTS`, tab `SCENARIOS`, tips Nivel 0 y grabación binaria sin `malloc` (10 MB + `sessions.csv`).
+- **Fase 4 — Audio PCM + SPARC/LDLJ + ML Tier 1–2 (`DEC-010`..`DEC-012`):** `waveOut` PCM (SFX + música loop), `SPARC`/`LDLJ`/submovimientos en Blood y pipeline Python stdlib (`adraw_reader`, `features`, `coach_ml` con Glicko-2-lite + UCB1).
+- **Fase 5 — `HISTORY`, BPM y `.admap` (`DEC-013`..`DEC-014`):** tab `HISTORY` (gráfico de barras, tabla, deltas `VS PREV`/`VS AVG`), selector hyperpop `120–200 BPM` y formato declarativo `maps/*.admap` ([MAP_FORMAT.md](../MAP_FORMAT.md)) con validador Python y CLI `--validate-map`.
 
-### Fase 1 — Vertical Slice Jugable + Telemetría Real (MVP Core)
-- Ventana, `SDL3` relative raw mode / `GetRawInputBuffer` + `QPC`, cámara FPS con fórmula `cm/360` exacta y conversor multi-juego.
-- 3 escenarios canónicos (1 por pilar Voltaic): *Static Clicking*, *Smooth/Reactive Tracking*, *Target Switching*.
-- Logger de sesiones a disco (SQLite metadatos + binario/Parquet eventos crudos) + reproductor/gráficas básicas de trayectoria y perfil de velocidad.
+### Fase 6 — Estadísticas `RESULTS+` y Vista Técnica Cruda (Aimlabs+ & KovaaK's)
+- **Mapa direccional (8 octantes × 3 distancias):** micro (`<5°`), medio (`5–15°`) y largo (`>15°`) con precisión, `RT`, `MT`, overshoot/undershoot firmado, submovimientos, eficiencia y `SPARC` por sector (muñeca vs brazo).
+- **Heatmap 2D, *edge tracking* y *click-while-moving*:** distribución `(along_path_deg, cross_path_deg)`, anillo exterior vs centro (*edge-tracking ratio* en tracking) y velocidad residual al hacer clic.
+- **Score Potencial / Techo de Ritmo:** descomposición `RT + MT_balístico + MT_correctivo + Confirmación_clic` para estimar la ganancia real en KPM/score si se corrige el cuello de botella dominante.
+- **Vista técnica cruda (estilo KovaaK's):** tabla por *trial*/disparo, **DPS efectivo y TTK real** en `switch` (`PatTS`), splits/rachas y exportación abierta (CSV por *trial* + Parquet/JSON opcional).
+- **Comparación estricta por contexto (`context_key`):** anclar historial y deltas a `(map_id + hash, cm/360, dpi_calibrated, vfov)` y marcar rupturas visuales al cambiar mapa o sensibilidad.
+- **Pantalla `RESULTS+` in-app:** resumen post-partida profundo sin sobrecargar el bucle de render.
 
-### Fase 2 — Motor Cinemático + Diagnóstico Determinista (Nivel 0)
-- Segmentación automática de cada flick en **RT → submovimiento primario → submovimientos correctivos → click**.
-- Cálculo de overshoot/undershoot con signo, **SPARC**, jerk adimensional, lag de fase en tracking y error direccional (izquierda/derecha/diagonal/arriba/abajo).
-- Dashboard local con informe de defectos tras cada sesión y evolución temporal.
+### Fase 7 — Coach *Discovery* In-App y Generador Adaptativo `.admap`
+- **Panel `COACH` nativo:** exponer ratings Glicko-2-lite, `RD`, prioridad UCB1 y diagnóstico de `ml/coach_ml.py` dentro de `adrenalina`.
+- **Generador determinista de micro-drills `.admap`:** crear escenarios temporales en `maps/generated/` (siempre validados con `scripts/validate_maps.py`) orientados al defecto real (octante débil, overshoot largo, latencia reactiva, jitter en *smooth tracking*).
+- **Micro-ciclo pedagógico (de *Academy*, sin vídeos):** `diagnóstico → por qué biomecánico (1–2 líneas) → tarea de 60–90 s → re-medición (delta)`.
+- **Protocolo *cold-start*:** calibración inicial de 4–5 min (1 ronda corta por pilar) antes de emitir recomendaciones fuertes.
 
-### Fase 3 — Personalización Inteligente y Currículo Adaptativo (Nivel 1 y 2)
-- Estimación de habilidad latente por sub-habilidad (tipo **IRT / Glicko-2**).
-- *Dynamic Difficulty Adjustment* (DDA) paramétrico (tamaño, distancia, velocidad, strafe) para mantener al usuario en su *zona de desarrollo próximo* (*Challenge Point Framework*).
-- *Contextual Bandit* que selecciona el siguiente micro-bloque (60–90 s) priorizando la mayor mejora marginal esperada por minuto.
-- Módulo opcional de *variabilidad controlada de sensibilidad* (basado en *contextual interference*) solo para usuarios ya consolidados.
+### Fase 8 — Sensitivity Finder Empírico, DPI Real y Progresión Agnóstica
+- **Calibrador físico de DPI real:** asistente de 15 s con regla (`DPI_real = counts * 2.54 / D_cm`) como prerrequisito para eliminar desviación de sensor (±5%).
+- **Sensitivity Finder doble modo (pasivo *Mouselabs* + A/B opcional):** monitor *rolling-window* (últimas ~100 sesiones, sin interrumpir el entrenamiento) y barrido A/B aleatorizado (`-12%`, base, `+12%`) optimizando `SPARC`, `LDLJ`, overshoot firmado, submovimientos, `ToT%` y fatiga Q4–Q1.
+- **Guardarraíl anti-placebo + *training sens* temporal:** no sugerir cambios permanentes por 1 sesión ni por fatiga diaria (la deriva diaria se muestra como *readiness*, no como cambio de sens); añadir modo opcional de **sensibilidad temporal de entrenamiento** (*error augmentation* estilo RefleK's: subir 5–10 rondas si sobran overshoots, bajar si sobran undershoots, luego revertir).
+- **MDM para ADS/FOV y curvas opcionales:** *Monitor Distance Matching* (`0%` focal length / `100%`) y soporte opcional de curvas estilo RawAccel etiquetadas en `session_meta`.
+- **Rangos agnósticos (`Peak` / `Avg` / `Versatility`) y *hold-out benchmarks*:** además de Glicko-2-lite (`RD` bajo), mostrar techo (PB), consistencia media y equilibrio entre sub-habilidades (estilo `evxl.app`) con bloques `calentamiento → foco debilidad → benchmark fijo`.
 
-### Fase 4 — Modelos Secuenciales y Pulido Pro (Nivel 3)
-- Recopilación de dataset propio (o sesiones etiquetadas) para entrenar `1D-CNN` / `TCN` / `Transformer` ligero exportado a ONNX.
-- Clasificación automática de micro-patrones (tensión excesiva, *flick-stop* inestable, *panic clicking*, caída de rendimiento por fatiga).
-- Soporte opcional de curvas tipo **RawAccel**, calibrador de desviación real de DPI y comparador de sesiones / ghost replay.
+### Fase 9 — Modelos Secuenciales (Nivel 3) y Ghost Replay
+- **Entrenamiento local de secuencias:** evaluar `1D-CNN` / `TCN` / `GRU` sobre vectores de aceleración y ventanas crudas `[dx, dy, dt, err_yaw, err_pitch, tgt_vel, btn]` para overshoot/undershoot, tensión excesiva, *panic clicking* y fatiga temprana; explorar autoencoder + similitud coseno para recomendación cuando crezca el dataset.
+- **Inferencia local exportada (ONNX INT8):** cuantizada para ejecutarse entre rondas o en offline (cero red y cero impacto en el frame loop).
+- **Ghost replay / comparador de trayectorias:** superposición visual 2D/3D de intentos frente a PB o trayectoria ideal.
 
 ---
 
-## Decisiones Pendientes del Usuario
+## Alcance Explícitamente Excluido (por Decisión de Producto)
 
-Antes de arrancar la implementación en código, conviene decidir:
+Para evitar diluir foco frente a suites comerciales (ver [08-aimlabs-plus-and-kovaaks-gap-analysis.md](08-aimlabs-plus-and-kovaaks-gap-analysis.md)):
 
-1. **Motor / Stack:** ¿Vamos a por **Rust (`SDL3` + `wgpu` + Win32 Raw Input)** (máximo control y mínima latencia), **Godot 4** (prototipo más rápido), o **Web primero** (máxima accesibilidad pero con limitaciones de input real)?
-2. **Sistema operativo objetivo:** ¿Solo Windows primero (donde vive el 95%+ de FPS competitivos) o multiplataforma Windows + Linux desde el día 1?
-3. **Nombre definitivo del proyecto:** Actualmente creado como `aim-coach-ml`.
-4. **Entrenamiento local vs cuenta/nube:** La recomendación inicial es **100% local-first** (privacidad y cero costes de servidor), con exportación opcional para entrenar modelos globales en el futuro.
+- **NO** paquetes/mapas 1:1 específicos de un juego (p. ej. *VALORANT Training Center* o vinculación de cuentas Riot/Steam).
+- **NO** planes de entrenamiento ligados a un título concreto, misiones diarias ni economías tipo *Aim Credits*.
+- **NO** catálogo de cursos/vídeos de creadores (*Academy/Proguides*).
+- **NO** chat comunitario, servidores en la nube, tienda, *skins* ni *Battlepass*.
+- **NO** métricas duplicadas sin base cinemática vendidas como "KPIs exclusivos".

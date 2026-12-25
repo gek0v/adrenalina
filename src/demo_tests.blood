@@ -1,0 +1,50 @@
+namespace adrenalina
+
+test "demo minimum jerk curve endpoints and monotonicity" {
+    assert std.f64.abs(demo_min_jerk(0.0)) < 0.0001
+    assert std.f64.abs(demo_min_jerk(0.5) - 0.5) < 0.0001
+    assert std.f64.abs(demo_min_jerk(1.0) - 1.0) < 0.0001
+    assert demo_min_jerk(-0.5) == 0.0
+    assert demo_min_jerk(1.5) == 1.0
+    assert demo_min_jerk(0.25) < demo_min_jerk(0.5)
+    assert demo_min_jerk(0.5) < demo_min_jerk(0.75)
+}
+
+test "demo angular projection matches forward ray" {
+    let a = demo_ang_of(0.0, 0.0, 22.0)
+    assert std.f64.abs(a.yaw) < 0.0001
+    assert std.f64.abs(a.pitch) < 0.0001
+    let b = demo_ang_of(5.0, 3.0, 22.0)
+    let (fx, fy, fz) = static_forward_vec(b.yaw, b.pitch)
+    let len = std.f64.sqrt(25.0 + 9.0 + 484.0)
+    assert std.f64.abs(fx - 5.0 / len) < 0.0001
+    assert std.f64.abs(fy - 3.0 / len) < 0.0001
+    assert std.f64.abs(fz - 22.0 / len) < 0.0001
+}
+
+test "demo static autopilot lands 100 percent hits" {
+    let d = demo_new(true, true)
+    d.stage = DEMO_STAGE_STATIC
+    d.stage_entered = true
+    d.dwell_s = 0.0
+    let cfg = default_config()
+    let menu = menu_new()
+    let scen = static_new(42, 60, 0.55)
+    scen.running = true
+    let dyn_scen = dyn_new(SCENARIO_SMOOTH, 42, 60, 0.55)
+    let phase: i32 = 2
+    let cd: u64 = 0
+    let hits: i32 = 0
+    for step in 0..240 {
+        let now_ns = (step + 1) * 16666667
+        let (fire, _lmb, _sw, _quit) = demo_tick(mut d, 0.016666667, mut cfg, mut menu, mut scen, mut dyn_scen, mut phase, mut cd)
+        if fire {
+            let fb = static_fire(mut scen, now_ns)
+            assert fb.hit
+            hits += 1
+        }
+        static_tick(mut scen, 16666667)
+    }
+    assert hits >= 8
+    assert scen.misses == 0
+}

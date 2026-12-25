@@ -101,6 +101,10 @@ pub fn validate_map_file(path: str) -> (u8, str) needs { std.sys.Fs } {
 }
 
 pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
+    run_app_ex(start_menu_open, start_tab, false, false)
+}
+
+pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_mute: bool) -> u8 needs { AdHost, AdTelem, AdAudio, AdMusic, std.sys.Fs } {
     let rc = AdHost.init(1280, 720)
     if rc != 0 {
         return 1
@@ -110,6 +114,22 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         host_log_str(1, "telemetry init failed rc=$trc")
     }
     let cfg = config_load_file(CONFIG_PATH)
+    let demo = demo_new(demo_mode, demo_mute)
+    if demo.active {
+        cfg.fullscreen = 0
+        cfg.fps_cap = 60
+        cfg.target_color_idx = 0
+        cfg.bg_theme_idx = 0
+        cfg.grid_mode = 1
+        cfg.difficulty = 1
+        cfg.round_duration_s = 60
+        cfg.scenario_idx = SCENARIO_STATIC
+        cfg.ui_accent_idx = 0
+        if demo.mute {
+            cfg.audio_volume = 0.0
+            cfg.music_volume = 0.0
+        }
+    }
     let arc = AdAudio.init()
     if arc != 0 {
         host_log_str(1, "audio init failed rc=$arc")
@@ -136,9 +156,9 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
     dyn_set_difficulty(mut dyn_scen, cfg.difficulty)
     dyn_reset(mut dyn_scen, if cfg.scenario_idx == SCENARIO_STATIC { SCENARIO_SMOOTH } else { cfg.scenario_idx }, cfg.round_duration_s, cfg.target_radius, t0_ns)
     let menu = menu_new()
-    menu.open = start_menu_open
-    menu.tab = if start_tab >= 0 && start_tab <= 4 { start_tab } else { 0 }
-    AdHost.set_cursor_locked(if menu.open { 0 } else { 1 })
+    menu.open = if demo.active { true } else { start_menu_open }
+    menu.tab = if demo.active { 3 } else { if start_tab >= 0 && start_tab <= 4 { start_tab } else { 0 } }
+    AdHost.set_cursor_locked(if menu.open || demo.active { 0 } else { 1 })
 
     let prev_ns = t0_ns
     let raw_ev = AdRawEvent { t_ns: 0, dx: 0, dy: 0, btn_mask: 0, flags: 0 }
@@ -261,9 +281,33 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
             lmb_down = false
             alt_down = false
         }
+        let demo_fire = false
+        let demo_lmb = false
+        if demo.active {
+            let dt_s = dt_ns.to_f64() / 1000000000.0
+            let (df, dl, sw_to, d_quit) = demo_tick(mut demo, dt_s, mut cfg, mut menu, mut scen, mut dyn_scen, mut round_phase, mut countdown_ns)
+            demo_fire = df
+            demo_lmb = dl
+            if sw_to >= 0 {
+                reset_active_scenario(cfg, mut scen, mut dyn_scen, now_ns)
+                if sw_to == SCENARIO_STATIC {
+                    scen.running = true
+                    scen.last_hit_ns = now_ns
+                } else {
+                    dyn_scen.running = true
+                    dyn_scen.last_kill_ns = now_ns
+                }
+                saved_round = false
+            }
+            if demo_fire {
+                let fb = static_fire(mut scen, now_ns)
+                if fb.hit { AdAudio.play_hit() }
+            }
+            if d_quit { running = false }
+        }
         let prof = config_sensitivity_profile(cfg)
         while AdHost.pop_raw_event(mut raw_ev) != 0 {
-            if !menu.open && focused && round_phase != PHASE_FINISHED {
+            if !demo.active && !menu.open && focused && round_phase != PHASE_FINISHED {
                 let (dyaw, dpitch) = counts_to_deg(prof, raw_ev.dx, raw_ev.dy)
                 let ev_lmb_edge = (raw_ev.btn_mask & 0x0100) != 0
                 lmb_down = (raw_ev.btn_mask & 0x0001) != 0
@@ -329,7 +373,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         let sh = AdHost.height().to_f64()
         let aspect = if sh > 1.0 { sw / sh } else { 16.0 / 9.0 }
 
-        if menu.open {
+        if menu.open && !demo.active {
             let ui_x: i32 = 0
             let ui_y: i32 = 0
             let ui_down: u32 = 0
@@ -377,7 +421,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
             } else if act == ACT_QUIT {
                 running = false
             }
-        } else {
+        } else if !menu.open {
             if round_phase == PHASE_COUNTDOWN {
                 let cd_step = if dt_ns > 100000000 { 100000000 } else { dt_ns }
                 if cd_step >= countdown_ns {
@@ -424,8 +468,9 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
                         round_hist = history_stats(history_rows, cfg.scenario_idx)
                     }
                 } else {
-                    let ev = dyn_step(mut dyn_scen, dt_ns, lmb_down && focused, now_ns)
-                    if lmb_down && focused {
+                    let dyn_fire = if demo.active { demo_lmb } else { lmb_down && focused }
+                    let ev = dyn_step(mut dyn_scen, dt_ns, dyn_fire, now_ns)
+                    if dyn_fire {
                         if shot_sfx_cd_ns <= dt_ns {
                             shot_sfx_cd_ns = 75000000
                             if dyn_scen.was_on_target {
@@ -531,7 +576,7 @@ pub fn run_app(start_menu_open: bool, start_tab: i32) -> u8 needs { AdHost, AdTe
         }
     }
 
-    if menu.dirty {
+    if menu.dirty && !demo.active {
         save_cfg(mut menu, cfg)
     }
     AdMusic.shutdown()
