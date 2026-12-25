@@ -129,3 +129,40 @@ pub fn poll_sf_result_state(
         menu.open = true
     }
 }
+
+/// Runs a headless 12s @ 30Hz simulation of an `.admap` using the real `MapRuntime` and dumps CSV telemetry.
+pub fn dump_map_sim(path: str, seconds: i32, fps: i32) -> (u8, str) needs { std.sys.Fs } {
+    let .Some(spec) = map_spec_load_file(path) else {
+        return (1, "ERROR: cannot load map $path\n")
+    }
+    let (ok, err) = map_spec_validate(spec)
+    if !ok {
+        return (1, "ERROR: invalid map $err\n")
+    }
+    let dur_s = if seconds > 0 && seconds <= 60 { seconds } else { 12 }
+    let hz = if fps >= 10 && fps <= 120 { fps } else { 30 }
+    let total_frames = dur_s * hz
+    let dt_ns: u64 = 1000000000 / hz.to_u64()
+    let mr = mr_new(0x51C0FFEE ^ spec.target_count.to_u64())
+    mr.active = true
+    let out = "#MAP id=${spec.id} motion=${spec.motion} kind=${spec.kind} fire=${spec.fire_mode} wall_w=${format_fixed(spec.wall_w, 2)} wall_h=${format_fixed(spec.wall_h, 2)} hfov=${format_fixed(spec.hfov_deg, 1)} radius=${format_fixed(spec.target_radius, 3)} count=${spec.target_count} collision=${spec.target_collision} sp_min=${format_fixed(spec.speed_min, 2)} sp_max=${format_fixed(spec.speed_max, 2)} sw_min=${format_fixed(spec.switch_min_s, 2)} sw_max=${format_fixed(spec.switch_max_s, 2)}\n"
+    out.push("t_ms,bot,x,y,z,r,vx,vy\n")
+    mr_reset(mut mr, spec, 1, 0)
+    mr.running = true
+    let now_ns: u64 = 0
+    for f in 0..total_frames {
+        let t_ms = (now_ns / 1000000)
+        for i in 0..mr.bots.len() {
+            let b = mr.bots[i]
+            if b.active {
+                out.push("$t_ms,$i,${format_fixed(b.x, 3)},${format_fixed(b.y, 3)},${format_fixed(b.z, 3)},${format_fixed(b.radius, 3)},${format_fixed(b.vx, 3)},${format_fixed(b.vy, 3)}\n")
+            }
+        }
+        now_ns += dt_ns
+        let _k = mr_step(mut mr, dt_ns, false, now_ns)
+        if mr.finished {
+            break
+        }
+    }
+    (0, out)
+}

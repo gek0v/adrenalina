@@ -223,7 +223,7 @@ pub fn map_step_motion_state(
         if y <= -hh {
             y = -hh
             gravity = motion_lerp(glo, ghi, u)
-            let bounce_h = hh * motion_lerp(1.1, 1.75, v)
+            let bounce_h = hh * motion_lerp(0.95, 1.45, v)
             vy = std.f64.sqrt(2.0 * gravity * bounce_h)
         } else if y > hh {
             y = hh
@@ -248,8 +248,9 @@ pub fn map_step_motion_state(
         } else if x < -hw * 0.80 && vx < min_spd {
             vx = vx + (min_spd - vx) * std.f64.min(1.0, dt * 6.0)
         }
-        let target_vy = std.f64.cos(phase) * (sp_lo * 0.25)
-        vy = vy + (target_vy - vy) * std.f64.min(1.0, dt * 4.0)
+        // Broad vertical arcs matching Smoothbot Voltaic gameplay.
+        let target_vy = std.f64.cos(phase * 0.85) * (sp_lo * 0.62)
+        vy = vy + (target_vy - vy) * std.f64.min(1.0, dt * 3.2)
         x = x + vx * dt
         y = y + vy * dt
         if x >= hw { x = hw; vx = -std.f64.max(min_spd, std.f64.abs(vx)); timer_s = motion_lerp(sw_lo, sw_hi, v) }
@@ -284,14 +285,14 @@ pub fn map_step_motion_state(
     }
 
     if motion == "arc_3d" {
-        let rate = 0.8 + motion_lerp(sp_lo, sp_hi, 0.5) * 0.25
+        let rate = 0.25 + motion_lerp(sp_lo, sp_hi, 0.5) * 0.08
         phase = phase + dt * rate
-        let nx = std.f64.sin(phase) * (hw * 0.82)
-        let ny = std.f64.sin(phase * 2.0) * (hh * 0.45)
-        vx = (nx - x) / dt
-        vy = (ny - y) / dt
-        x = nx
-        y = ny
+        let rx = hw * 0.82
+        let ry = hh * 0.52
+        x = std.f64.sin(phase) * rx
+        y = std.f64.sin(phase * 2.0) * ry
+        vx = std.f64.cos(phase) * rx * rate
+        vy = std.f64.cos(phase * 2.0) * ry * (2.0 * rate)
         return
     }
 

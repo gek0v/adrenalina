@@ -139,7 +139,7 @@ priv fn mr_spawn_bot(mut mr: MapRuntime, idx: u64, flash: f64) {
     let half_h = std.f64.max(mr.spec.wall_h * 0.5 - r - 0.15, 0.4)
     let x: f64 = 0.0
     let y: f64 = 0.0
-    if mr.spec.target_count > 1 {
+    if mr.spec.target_count > 1 || mr.spec.kind == "static" {
         let min_sep = if mr.spec.target_collision != 0 { r * 2.35 } else { 0.0 }
         let placed = false
         for _ in 0..48 {
@@ -176,10 +176,20 @@ priv fn mr_spawn_bot(mut mr: MapRuntime, idx: u64, flash: f64) {
     let id = mr.next_id
     mr.next_id += 1
     let max_hp: f64 = if mr.spec.fire_mode == "pokeball" { 40.0 } else { 100.0 }
+    let init_phase = mr_rng_unit(mut mr) * 6.2831853
+    if mr.spec.motion == "arc_3d" {
+        let ahw = std.f64.max(mr.spec.wall_w * 0.5 - r, 0.5)
+        let ahh = std.f64.max(mr.spec.wall_h * 0.5 - r, 0.5)
+        let rate = 0.25 + (mr.spec.speed_min + mr.spec.speed_max) * 0.5 * sm * 0.08
+        x = std.f64.sin(init_phase) * (ahw * 0.82)
+        y = std.f64.sin(init_phase * 2.0) * (ahh * 0.52)
+        vx = std.f64.cos(init_phase) * (ahw * 0.82) * rate
+        vy = std.f64.cos(init_phase * 2.0) * (ahh * 0.52) * (2.0 * rate)
+    }
     let bot = DynBot {
         x: x, y: y, z: WALL_DIST, vx: vx, vy: vy, radius: r,
         hp: max_hp, max_hp: max_hp, active: true, on_target: false,
-        hit_flash: flash, switch_timer_s: t_sw, phase: mr_rng_unit(mut mr) * 6.2831853, id: id,
+        hit_flash: flash, switch_timer_s: t_sw, phase: init_phase, id: id,
     }
     let ttl = if mr.spec.ttl_ms > 0 { mr.spec.ttl_ms.to_f64() } else { 0.0 }
     if idx < mr.bots.len() {
