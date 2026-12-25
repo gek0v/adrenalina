@@ -194,7 +194,7 @@ priv fn draw_results_plus_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs 
     for oi in 0..8 {
         let o = oi.to_i32()
         let ry = gy + 16.0 + oi.to_f64() * 28.0
-        draw_octant_arrow(gx + 6.0, ry + 4.5, o, acc.r.to_f32(), acc.g.to_f32(), acc.b.to_f32())
+        draw_octant_arrow(gx + 10.0, ry + 5.0, o, acc.r.to_f32(), acc.g.to_f32(), acc.b.to_f32())
         for bi in 0..3 {
             let b = bi.to_i32()
             let cell = rp_cell(ex.rp, o, b)

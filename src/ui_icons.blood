@@ -1,0 +1,66 @@
+namespace adrenalina
+
+priv fn draw_arrow_px(ox: f64, oy: f64, px: i32, py: i32, octant: i32, r: f32, g: f32, b: f32) needs { AdHost } {
+    let s: i32 = 12
+    let tx = px
+    let ty = py
+    if octant == 2 {
+        tx = py
+        ty = s - px
+    } else if octant == 3 {
+        tx = s - px
+    } else if octant == 4 {
+        tx = s - px
+    } else if octant == 5 {
+        tx = s - px
+        ty = s - py
+    } else if octant == 6 {
+        tx = py
+        ty = px
+    } else if octant == 7 {
+        ty = s - py
+    }
+    AdHost.draw_rect((ox + tx.to_f64()).to_f32(), (oy + ty.to_f64()).to_f32(), 1.0, 1.0, r, g, b, 1.0)
+}
+
+/// Draws a crisp pixel-snapped 13x13 solid arrow for octant `0..7` (E, NE, N, NW, W, SW, S, SE).
+pub fn draw_octant_arrow(x: f64, y: f64, octant: i32, r: f32, g: f32, b: f32) needs { AdHost } {
+    let ox = std.f64.floor(x)
+    let oy = std.f64.floor(y)
+    let is_diag = (octant % 2) == 1
+    if !is_diag {
+        // Cardinal shaft (rows 5..7, cols 1..6) + solid 45-deg triangular head (cols 7..11)
+        for col in 1..7 {
+            for row in 5..8 {
+                draw_arrow_px(ox, oy, col.to_i32(), row.to_i32(), octant, r, g, b)
+            }
+        }
+        for dx in 0..5 {
+            let y0 = 2 + dx.to_i32()
+            let y1 = 10 - dx.to_i32()
+            let row = y0
+            while row <= y1 {
+                draw_arrow_px(ox, oy, 7 + dx.to_i32(), row, octant, r, g, b)
+                row += 1
+            }
+        }
+    } else {
+        // Continuous 3px-wide diagonal shaft (square-cut tail) + solid corner arrowhead at (10, 2)
+        for i in 2..9 {
+            let ii = i.to_i32()
+            draw_arrow_px(ox, oy, ii, 12 - ii, octant, r, g, b)
+            if i < 8 {
+                draw_arrow_px(ox, oy, ii + 1, 12 - ii, octant, r, g, b)
+                draw_arrow_px(ox, oy, ii, 11 - ii, octant, r, g, b)
+            }
+        }
+        for row in 2..8 {
+            let ri = row.to_i32()
+            let col = 5 + (ri - 2)
+            while col <= 10 {
+                draw_arrow_px(ox, oy, col, ri, octant, r, g, b)
+                col += 1
+            }
+        }
+    }
+}
