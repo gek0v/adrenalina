@@ -332,6 +332,7 @@ pub fn run_app_ex(start_menu_open: bool, start_tab: i32, demo_mode: bool, demo_m
             let ui_pressed: u32 = 0
             let ui_wheel: i32 = 0
             let _ok = AdHost.mouse_ui_state(mut ui_x, mut ui_y, mut ui_down, mut ui_pressed, mut ui_wheel)
+            if menu.overlay_mode == OVERLAY_NONE && menu.tab == 3 && ui_wheel != 0 { extras_scen_wheel(mut menu, catalog, ui_wheel) }
             if menu.overlay_mode != OVERLAY_NONE && (ui_pressed & 1) != 0 {
                 let (oact, oarg) = handle_overlay_click(menu.overlay_mode, ui_x.to_f64(), ui_y.to_f64(), sw, sh, ex.dpi_calib.has_result)
                 if handle_overlay_action(oact, oarg, mut cfg, mut menu, mut ex, mut scen, mut dyn_scen, now_ns) == 1 {

@@ -212,13 +212,11 @@ pub fn menu_tab_rect(p: UiRect, idx: i32) -> UiRect {
 }
 
 pub fn menu_scenario_card_rect(p: UiRect, idx: i32) -> UiRect {
-    let col = (idx % 2).to_f64()
-    let row = (idx / 2).to_f64()
     UiRect {
-        x: p.x + 24.0 + col * 364.0,
-        y: p.y + 174.0 + row * 136.0,
-        w: 348.0,
-        h: 124.0,
+        x: p.x + 24.0,
+        y: p.y + 174.0 + idx.to_f64() * 30.0,
+        w: 700.0,
+        h: 27.0,
     }
 }
 
@@ -233,11 +231,11 @@ pub fn menu_scen_pillar_rect(p: UiRect, pos: i32) -> UiRect {
 }
 
 pub fn menu_scen_prev_rect(p: UiRect) -> UiRect {
-    UiRect { x: p.x + 24.0, y: p.y + 444.0, w: 108.0, h: 26.0 }
+    UiRect { x: p.x + 24.0, y: p.y + 446.0, w: 74.0, h: 24.0 }
 }
 
 pub fn menu_scen_next_rect(p: UiRect) -> UiRect {
-    UiRect { x: p.x + 464.0, y: p.y + 444.0, w: 108.0, h: 26.0 }
+    UiRect { x: p.x + 106.0, y: p.y + 446.0, w: 74.0, h: 24.0 }
 }
 
 pub fn menu_difficulty_rect(p: UiRect, idx: i32) -> UiRect {
@@ -513,11 +511,11 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                 }
             }
             if rect_hit(menu_scen_prev_rect(p), inp.mx, inp.my) {
-                if m.scen_page > 0 { m.scen_page -= 1 }
+                m.scen_page = std.num.max(0, m.scen_page - 3)
                 return ACT_NONE
             }
             if rect_hit(menu_scen_next_rect(p), inp.mx, inp.my) {
-                m.scen_page += 1
+                m.scen_page += 3
                 return ACT_NONE
             }
             for d in 0..3 {
@@ -528,11 +526,11 @@ pub fn menu_update(mut m: MenuState, mut cfg: AppConfig, inp: MenuInput) -> i32 
                     return ACT_NONE
                 }
             }
-            for i in 0..4 {
+            for i in 0..9 {
                 let idx = i.to_i32()
                 if rect_hit(menu_scenario_card_rect(p, idx), inp.mx, inp.my) {
                     m.scen_slot_click = idx
-                    cfg.scenario_idx = idx
+                    cfg.scenario_idx = idx % 4
                     m.dirty = true
                     return ACT_SWITCH_SCENARIO
                 }

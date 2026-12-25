@@ -13,18 +13,18 @@ priv fn pillar_accent(idx: i32) -> (f32, f32, f32) {
 }
 
 priv fn spec_meta_line(spec: MapSpec) -> str {
-    let base = "${spec.target_count}t r${format_fixed(spec.target_radius, 2)} ${spec.motion}"
+    let base = "${spec.target_count}t r${format_fixed(spec.target_radius, 2)}"
     if spec.ttl_ms > 0 {
-        return "$base ttl${spec.ttl_ms}"
+        return "ttl${spec.ttl_ms}ms"
     }
     if spec.regen_per_s > 0.0 {
-        return "$base regen"
+        return "$base rgn"
     }
     if spec.scoring == "mod_reload" {
-        return "$base reload"
+        return "$base rld"
     }
     if spec.fire_mode == "pokeball" {
-        return "$base pokeball"
+        return "$base pkb"
     }
     base
 }
@@ -85,11 +85,10 @@ pub fn draw_tab3_scenarios(m: MenuState, cfg: AppConfig, catalog: [MapSpec], mr:
         }
     }
     let total = idxs.len().to_i32()
-    let pages = if total <= 0 { 1 } else { (total + 3) / 4 }
-    let page = if m.scen_page < 0 { 0 } else if m.scen_page >= pages { pages - 1 } else { m.scen_page }
-    let base_i = page * 4
-    for slot in 0..4 {
-        let pos_i = base_i + slot.to_i32()
+    let max_off = std.num.max(0, total - 9)
+    let off = if m.scen_page < 0 { 0 } else if m.scen_page > max_off { max_off } else { m.scen_page }
+    for slot in 0..9 {
+        let pos_i = off + slot.to_i32()
         if pos_i >= total { break }
         let cat_i = idxs[pos_i.to_u64()]
         let spec = catalog[cat_i.to_u64()]
@@ -97,42 +96,54 @@ pub fn draw_tab3_scenarios(m: MenuState, cfg: AppConfig, catalog: [MapSpec], mr:
         let active = mr.active && mr.catalog_idx == cat_i
         let p_idx = map_pillar_idx(spec.pillar)
         let (ar, ag, ab) = pillar_accent(p_idx)
-        AdHost.draw_rect(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), if active { 0.08 } else { 0.10 }, if active { 0.13 } else { 0.12 }, if active { 0.19 } else { 0.16 }, 0.97)
-        AdHost.draw_rect_border(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), if active { 2.4 } else { 1.2 }, if active { ar } else { 0.22 }, if active { ag } else { 0.29 }, if active { ab } else { 0.38 }, 0.96)
+        AdHost.draw_rect(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), if active { 0.08 } else if (slot % 2) == 0 { 0.09 } else { 0.07 }, if active { 0.13 } else if (slot % 2) == 0 { 0.11 } else { 0.09 }, if active { 0.19 } else if (slot % 2) == 0 { 0.16 } else { 0.13 }, 0.96)
+        AdHost.draw_rect_border(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32(), if active { 1.8 } else { 1.0 }, if active { ar } else { 0.18 }, if active { ag } else { 0.24 }, if active { ab } else { 0.32 }, 0.95)
 
         let pbadge = map_pillar_label(p_idx)
-        AdHost.draw_rect((r.x + 12.0).to_f32(), (r.y + 10.0).to_f32(), 86.0, 20.0, ar * 0.18, ag * 0.18, ab * 0.18, 1.0)
-        AdHost.draw_rect_border((r.x + 12.0).to_f32(), (r.y + 10.0).to_f32(), 86.0, 20.0, 1.0, ar, ag, ab, 0.95)
-        host_draw_str((r.x + 12.0 + (86.0 - pbadge.len().to_f64() * 8.0) * 0.5).to_f32(), (r.y + 16.0).to_f32(), 1.0, ar, ag, ab, 1.0, pbadge)
+        AdHost.draw_rect((r.x + 6.0).to_f32(), (r.y + 4.0).to_f32(), 72.0, 19.0, ar * 0.18, ag * 0.18, ab * 0.18, 1.0)
+        AdHost.draw_rect_border((r.x + 6.0).to_f32(), (r.y + 4.0).to_f32(), 72.0, 19.0, 1.0, ar, ag, ab, 0.92)
+        host_draw_str((r.x + 6.0 + (72.0 - pbadge.len().to_f64() * 8.0) * 0.5).to_f32(), (r.y + 10.0).to_f32(), 1.0, ar, ag, ab, 1.0, pbadge)
         if spec.micro != 0 {
-            AdHost.draw_rect((r.x + 106.0).to_f32(), (r.y + 10.0).to_f32(), 52.0, 20.0, 0.30, 0.22, 0.06, 1.0)
-            AdHost.draw_rect_border((r.x + 106.0).to_f32(), (r.y + 10.0).to_f32(), 52.0, 20.0, 1.0, 1.0, 0.78, 0.24, 0.95)
-            host_draw_str((r.x + 112.0).to_f32(), (r.y + 16.0).to_f32(), 1.0, 1.0, 0.88, 0.42, 1.0, "MICRO")
+            AdHost.draw_rect((r.x + 82.0).to_f32(), (r.y + 4.0).to_f32(), 14.0, 19.0, 0.30, 0.22, 0.06, 1.0)
+            AdHost.draw_rect_border((r.x + 82.0).to_f32(), (r.y + 4.0).to_f32(), 14.0, 19.0, 1.0, 1.0, 0.78, 0.24, 0.95)
+            host_draw_str((r.x + 85.0).to_f32(), (r.y + 10.0).to_f32(), 1.0, 1.0, 0.88, 0.42, 1.0, "M")
         }
-        if active {
-            host_draw_str((r.x + r.w - 60.0).to_f32(), (r.y + 16.0).to_f32(), 1.0, 0.38, 0.96, 0.65, 1.0, "ACTIVE")
-        }
-        host_draw_str((r.x + 12.0).to_f32(), (r.y + 38.0).to_f32(), 1.25, 0.95, 0.98, 1.0, 1.0, spec.name)
-        host_draw_str((r.x + 12.0).to_f32(), (r.y + 60.0).to_f32(), 1.0, 0.68, 0.78, 0.88, 1.0, spec.description)
-        host_draw_str((r.x + 12.0).to_f32(), (r.y + 92.0).to_f32(), 1.0, 0.54, 0.70, 0.84, 1.0, spec_meta_line(spec))
-        let cta = if active { "RESUME >" } else { "PLAY >" }
-        AdHost.draw_rect((r.x + r.w - 102.0).to_f32(), (r.y + 86.0).to_f32(), 90.0, 26.0, ar * 0.25, ag * 0.25, ab * 0.25, 0.96)
-        AdHost.draw_rect_border((r.x + r.w - 102.0).to_f32(), (r.y + 86.0).to_f32(), 90.0, 26.0, 1.0, ar, ag, ab, 0.95)
-        host_draw_str((r.x + r.w - 102.0 + (90.0 - cta.len().to_f64() * 8.0) * 0.5).to_f32(), (r.y + 95.0).to_f32(), 1.0, 0.96, 0.99, 1.0, 1.0, cta)
+        host_draw_str((r.x + 102.0).to_f32(), (r.y + 10.0).to_f32(), 1.0, if active { 1.0 } else { 0.92 }, if active { 1.0 } else { 0.96 }, 1.0, 1.0, spec.name)
+        host_draw_str((r.x + 256.0).to_f32(), (r.y + 10.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, spec.description)
+        host_draw_str((r.x + 536.0).to_f32(), (r.y + 10.0).to_f32(), 1.0, 0.50, 0.66, 0.80, 1.0, spec_meta_line(spec))
+        let cta = if active { "ACTIVE" } else { "PLAY >" }
+        AdHost.draw_rect((r.x + 626.0).to_f32(), (r.y + 4.0).to_f32(), 68.0, 19.0, if active { 0.10 } else { ar * 0.24 }, if active { 0.28 } else { ag * 0.24 }, if active { 0.18 } else { ab * 0.24 }, 0.96)
+        AdHost.draw_rect_border((r.x + 626.0).to_f32(), (r.y + 4.0).to_f32(), 68.0, 19.0, 1.0, if active { 0.36 } else { ar }, if active { 0.96 } else { ag }, if active { 0.62 } else { ab }, 0.95)
+        host_draw_str((r.x + 626.0 + (68.0 - cta.len().to_f64() * 8.0) * 0.5).to_f32(), (r.y + 10.0).to_f32(), 1.0, 0.96, 0.99, 1.0, 1.0, cta)
     }
 
-    // Pagination footer
+    // Crisp scrollbar track & proportional thumb on right edge
+    let sb_x = p.x + 730.0
+    let sb_y = p.y + 174.0
+    let sb_h = 267.0
+    AdHost.draw_rect(sb_x.to_f32(), sb_y.to_f32(), 6.0, sb_h.to_f32(), 0.08, 0.10, 0.15, 0.95)
+    if total > 9 {
+        let thumb_h = std.f64.max(28.0, sb_h * (9.0 / total.to_f64()))
+        let frac = if max_off > 0 { off.to_f64() / max_off.to_f64() } else { 0.0 }
+        let thumb_y = sb_y + frac * (sb_h - thumb_h)
+        AdHost.draw_rect(sb_x.to_f32(), thumb_y.to_f32(), 6.0, thumb_h.to_f32(), ar_u, ag_u, ab_u, 0.95)
+    } else if total > 0 {
+        AdHost.draw_rect(sb_x.to_f32(), sb_y.to_f32(), 6.0, sb_h.to_f32(), 0.20, 0.26, 0.34, 0.70)
+    }
+
+    // Compact scroll footer
     let pvb = menu_scen_prev_rect(p)
     let nxb = menu_scen_next_rect(p)
     AdHost.draw_rect(pvb.x.to_f32(), pvb.y.to_f32(), pvb.w.to_f32(), pvb.h.to_f32(), 0.10, 0.12, 0.17, 0.96)
-    AdHost.draw_rect_border(pvb.x.to_f32(), pvb.y.to_f32(), pvb.w.to_f32(), pvb.h.to_f32(), 1.0, if page > 0 { ar_u } else { 0.22 }, if page > 0 { ag_u } else { 0.27 }, if page > 0 { ab_u } else { 0.34 }, 0.95)
-    host_draw_str((pvb.x + 28.0).to_f32(), (pvb.y + 9.0).to_f32(), 1.0, 0.90, 0.95, 1.0, 1.0, "< PREV")
+    AdHost.draw_rect_border(pvb.x.to_f32(), pvb.y.to_f32(), pvb.w.to_f32(), pvb.h.to_f32(), 1.0, if off > 0 { ar_u } else { 0.22 }, if off > 0 { ag_u } else { 0.27 }, if off > 0 { ab_u } else { 0.34 }, 0.95)
+    host_draw_str((pvb.x + 21.0).to_f32(), (pvb.y + 8.0).to_f32(), 1.0, 0.90, 0.95, 1.0, 1.0, "< UP")
     AdHost.draw_rect(nxb.x.to_f32(), nxb.y.to_f32(), nxb.w.to_f32(), nxb.h.to_f32(), 0.10, 0.12, 0.17, 0.96)
-    AdHost.draw_rect_border(nxb.x.to_f32(), nxb.y.to_f32(), nxb.w.to_f32(), nxb.h.to_f32(), 1.0, if page + 1 < pages { ar_u } else { 0.22 }, if page + 1 < pages { ag_u } else { 0.27 }, if page + 1 < pages { ab_u } else { 0.34 }, 0.95)
-    host_draw_str((nxb.x + 28.0).to_f32(), (nxb.y + 9.0).to_f32(), 1.0, 0.90, 0.95, 1.0, 1.0, "NEXT >")
-    let pg_txt = "PAGE ${page + 1} / $pages  ($total MAPS)"
-    host_draw_str((p.x + 298.0 - pg_txt.len().to_f64() * 4.0).to_f32(), (pvb.y + 9.0).to_f32(), 1.0, 0.72, 0.84, 0.96, 1.0, pg_txt)
-    host_draw_str((p.x + 628.0).to_f32(), (pvb.y + 9.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "F3: NEXT MAP")
+    AdHost.draw_rect_border(nxb.x.to_f32(), nxb.y.to_f32(), nxb.w.to_f32(), nxb.h.to_f32(), 1.0, if off < max_off { ar_u } else { 0.22 }, if off < max_off { ag_u } else { 0.27 }, if off < max_off { ab_u } else { 0.34 }, 0.95)
+    host_draw_str((nxb.x + 13.0).to_f32(), (nxb.y + 8.0).to_f32(), 1.0, 0.90, 0.95, 1.0, 1.0, "DOWN >")
+    let last_vis = std.num.min(total, off + 9)
+    let range_txt = if total > 0 { "SHOWING ${off + 1}-$last_vis OF $total  |  WHEEL TO SCROLL" } else { "NO MAPS MATCH FILTER" }
+    host_draw_str((p.x + 206.0).to_f32(), (pvb.y + 8.0).to_f32(), 1.0, 0.72, 0.84, 0.96, 1.0, range_txt)
+    host_draw_str((p.x + 628.0).to_f32(), (pvb.y + 8.0).to_f32(), 1.0, 0.56, 0.68, 0.80, 1.0, "F3: NEXT MAP")
 }
 
 pub fn draw_mr_hud_stats(mr: MapRuntime, px: f64, py: f64) needs { AdHost } {

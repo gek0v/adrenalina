@@ -399,6 +399,14 @@ pub fn extras_record_tracking_frame(mut ex: OverlayExtras, dyn_scen: DynamicScen
     ghost_record_sample(mut ex.ghost, ex.round_elapsed_ms, dyn_scen.cam_yaw_deg, dyn_scen.cam_pitch_deg, tgt_p.yaw, tgt_p.pitch, if dyn_scen.was_on_target { 4 } else { 0 })
 }
 
+pub fn extras_scen_wheel(mut menu: MenuState, catalog: [MapSpec], ui_wheel: i32) {
+    let idxs = mr_catalog_filter(catalog, menu.scen_pillar, menu.scen_micro_only)
+    let max_off = std.num.max(0, idxs.len().to_i32() - 9)
+    let step: i32 = if ui_wheel > 0 { -2 } else { 2 }
+    let next = menu.scen_page + step
+    menu.scen_page = if next < 0 { 0 } else if next > max_off { max_off } else { next }
+}
+
 pub fn extras_activate_catalog_slot(mut menu: MenuState, mut cfg: AppConfig, catalog: [MapSpec], mut mr: MapRuntime, now_ns: u64) {
     let idxs = mr_catalog_filter(catalog, menu.scen_pillar, menu.scen_micro_only)
     if idxs.len() == 0 {
@@ -406,11 +414,15 @@ pub fn extras_activate_catalog_slot(mut menu: MenuState, mut cfg: AppConfig, cat
         return
     }
     let total = idxs.len().to_i32()
-    let pages = (total + 3) / 4
-    let page = if menu.scen_page < 0 { 0 } else if menu.scen_page >= pages { pages - 1 } else { menu.scen_page }
-    menu.scen_page = page
+    let max_off = std.num.max(0, total - 9)
+    let off = if menu.scen_page < 0 { 0 } else if menu.scen_page > max_off { max_off } else { menu.scen_page }
+    menu.scen_page = off
     let slot = if menu.scen_slot_click >= 0 { menu.scen_slot_click } else { 0 }
-    let pick = std.num.min(total - 1, page * 4 + slot)
+    let pick = off + slot
+    if pick >= total {
+        menu.scen_slot_click = -1
+        return
+    }
     let cat_i = idxs[pick.to_u64()]
     let spec = catalog[cat_i.to_u64()]
     mr.active = true
