@@ -391,7 +391,7 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
     let ax = p.x + 22.0
     let ay = p.y + 72.0
     let aw = p.w - 44.0
-    let ah: f64 = 294.0
+    let ah: f64 = 228.0
     AdHost.draw_rect(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 0.03, 0.05, 0.08, 0.98)
     AdHost.draw_rect_border(ax.to_f32(), ay.to_f32(), aw.to_f32(), ah.to_f32(), 1.2, 0.24, 0.34, 0.46, 0.95)
     let cx = ax + aw * 0.5
@@ -409,11 +409,20 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
         let gp = pts[ti]
         if gp.t_ms >= t_min && gp.t_ms <= t_now {
             let age_frac = if trail_ms > 1.0 { std.f64.clamp((gp.t_ms - t_min) / trail_ms, 0.0, 1.0) } else { 1.0 }
-            let alpha = (0.14 + age_frac * 0.72).to_f32()
+            let alpha = (0.16 + age_frac * 0.76).to_f32()
             let (tx, ty) = ghost_world_to_px(gp.tgt_yaw, gp.tgt_pitch, cx, cy, aw, ah)
             let (mx, my) = ghost_world_to_px(gp.cam_yaw, gp.cam_pitch, cx, cy, aw, ah)
-            AdHost.draw_rect((tx - 2.0).to_f32(), (ty - 2.0).to_f32(), 4.0, 4.0, 0.18, 0.90, 0.62, alpha * 0.75)
-            AdHost.draw_rect((mx - 1.5).to_f32(), (my - 1.5).to_f32(), 3.0, 3.0, 1.0, 0.76, 0.22, alpha)
+            let seg_spd: f64 = 0.0
+            if ti > 0 {
+                let prev = pts[ti - 1]
+                let dt_s = (gp.t_ms - prev.t_ms) / 1000.0
+                if dt_s >= 0.005 {
+                    seg_spd = std.f64.hypot(gp.cam_yaw - prev.cam_yaw, gp.cam_pitch - prev.cam_pitch) / dt_s
+                }
+            }
+            let (vr, vg, vb) = ghost_speed_rgb(seg_spd)
+            AdHost.draw_rect((tx - 2.0).to_f32(), (ty - 2.0).to_f32(), 4.0, 4.0, 0.18, 0.90, 0.62, alpha * 0.55)
+            AdHost.draw_rect((mx - 1.8).to_f32(), (my - 1.8).to_f32(), 3.6, 3.6, vr, vg, vb, alpha)
         }
         ti += 1
     }
@@ -461,6 +470,9 @@ priv fn draw_ghost_overlay(ex: OverlayExtras, acc: Rgb, p: UiRect) needs { AdHos
     host_draw_str((ax + 12.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 0.22, 0.98, 0.70, 1.0, "GREEN=TARGET  CYAN=IDEAL LINE")
     host_draw_str((ax + 266.0).to_f32(), (ay + 10.0).to_f32(), 1.0, 1.0, 0.84, 0.28, 1.0, "AMBER=AIM (${format_fixed(avg_e, 2)}d)  OPT:${format_fixed(pathing_optimal_pct(ex.pathing), 0)}% W:${format_fixed(pathing_mean_waste_deg(ex.pathing), 1)}d")
     host_draw_str((ax + 12.0).to_f32(), (ay + ah - 18.0).to_f32(), 1.0, sr, sg, sb, 1.0, status_txt)
+
+    // Velocity vs Time curve directly beneath the replay arena
+    draw_velocity_profile(pts, t_min, t_now, ax, p.y + 310.0, aw, 62.0)
 
     // Interactive timeline scrubber bar with on-target heatmap strip
     let bx = ax
@@ -535,46 +547,22 @@ pub fn handle_overlay_click(mode: i32, mx: f64, my: f64, sw: f64, sh: f64, has_c
         return (OACT_CLOSE, 0)
     }
     if mode == OVERLAY_RESULTS_PLUS {
-        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 426.0, w: 168.0, h: 34.0 }, mx, my) {
-            return (OACT_EXPORT_CSV, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 204.0, y: p.y + 426.0, w: 152.0, h: 34.0 }, mx, my) {
-            return (OACT_OPEN_GHOST, 0)
-        }
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 426.0, w: 168.0, h: 34.0 }, mx, my) { return (OACT_EXPORT_CSV, 0) }
+        if rect_hit(UiRect { x: p.x + 204.0, y: p.y + 426.0, w: 152.0, h: 34.0 }, mx, my) { return (OACT_OPEN_GHOST, 0) }
     } else if mode == OVERLAY_COACH {
-        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 456.0, w: 184.0, h: 34.0 }, mx, my) {
-            return (OACT_PLAY_COACH_DRILL, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 220.0, y: p.y + 456.0, w: 148.0, h: 34.0 }, mx, my) {
-            return (OACT_RELOAD_COACH, 0)
-        }
+        if rect_hit(UiRect { x: p.x + 22.0, y: p.y + 456.0, w: 184.0, h: 34.0 }, mx, my) { return (OACT_PLAY_COACH_DRILL, 0) }
+        if rect_hit(UiRect { x: p.x + 220.0, y: p.y + 456.0, w: 148.0, h: 34.0 }, mx, my) { return (OACT_RELOAD_COACH, 0) }
     } else if mode == OVERLAY_SENS_TOOLS {
         for i in 0..3 {
-            if rect_hit(UiRect { x: p.x + 36.0 + i.to_f64() * 88.0, y: p.y + 112.0, w: 80.0, h: 28.0 }, mx, my) {
-                return (OACT_CALIB_CM, i.to_i32())
-            }
+            if rect_hit(UiRect { x: p.x + 36.0 + i.to_f64() * 88.0, y: p.y + 112.0, w: 80.0, h: 28.0 }, mx, my) { return (OACT_CALIB_CM, i.to_i32()) }
         }
-        if rect_hit(UiRect { x: p.x + 312.0, y: p.y + 112.0, w: 136.0, h: 28.0 }, mx, my) {
-            return (OACT_CALIB_TOGGLE, 0)
-        }
-        if has_calib_res && rect_hit(UiRect { x: p.x + 462.0, y: p.y + 112.0, w: 128.0, h: 28.0 }, mx, my) {
-            return (OACT_CALIB_APPLY, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 234.0, w: 168.0, h: 28.0 }, mx, my) {
-            return (OACT_MDM_TOGGLE, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 216.0, y: p.y + 234.0, w: 148.0, h: 28.0 }, mx, my) {
-            return (OACT_ZOOM_CYCLE, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 334.0, w: 118.0, h: 28.0 }, mx, my) {
-            return (OACT_TRAIN_MODE, 0)
-        }
-        if rect_hit(UiRect { x: p.x + 166.0, y: p.y + 334.0, w: 178.0, h: 28.0 }, mx, my) {
-            return (OACT_TRAIN_MODE, 1)
-        }
-        if rect_hit(UiRect { x: p.x + 356.0, y: p.y + 334.0, w: 206.0, h: 28.0 }, mx, my) {
-            return (OACT_TRAIN_MODE, 2)
-        }
+        if rect_hit(UiRect { x: p.x + 312.0, y: p.y + 112.0, w: 136.0, h: 28.0 }, mx, my) { return (OACT_CALIB_TOGGLE, 0) }
+        if has_calib_res && rect_hit(UiRect { x: p.x + 462.0, y: p.y + 112.0, w: 128.0, h: 28.0 }, mx, my) { return (OACT_CALIB_APPLY, 0) }
+        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 234.0, w: 168.0, h: 28.0 }, mx, my) { return (OACT_MDM_TOGGLE, 0) }
+        if rect_hit(UiRect { x: p.x + 216.0, y: p.y + 234.0, w: 148.0, h: 28.0 }, mx, my) { return (OACT_ZOOM_CYCLE, 0) }
+        if rect_hit(UiRect { x: p.x + 36.0, y: p.y + 334.0, w: 118.0, h: 28.0 }, mx, my) { return (OACT_TRAIN_MODE, 0) }
+        if rect_hit(UiRect { x: p.x + 166.0, y: p.y + 334.0, w: 178.0, h: 28.0 }, mx, my) { return (OACT_TRAIN_MODE, 1) }
+        if rect_hit(UiRect { x: p.x + 356.0, y: p.y + 334.0, w: 206.0, h: 28.0 }, mx, my) { return (OACT_TRAIN_MODE, 2) }
     } else if mode == OVERLAY_GHOST {
         let bx = p.x + 22.0
         let bw = p.w - 44.0

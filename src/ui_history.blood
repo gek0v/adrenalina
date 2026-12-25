@@ -95,7 +95,8 @@ pub fn draw_tab4_history(rows: [SessionRecord], filter_idx: i32, diff_filter: i3
     let best_s = if st.run_count > 0 { "${st.best_score}" } else { "--" }
     draw_kpi_card(p.x + 204.0, y_kpi, card_w, "BEST SCORE", best_s, 0.30, 0.96, 0.65)
     let avg_s = if st.run_count > 0 { "${format_fixed(st.avg_score, 0)}" } else { "--" }
-    draw_kpi_card(p.x + 384.0, y_kpi, card_w, "AVERAGE", avg_s, ar, ag, ab)
+    let avg_lbl = if st.run_count >= 2 { "AVG  (SD:${format_fixed(st.std_dev, 0)})" } else { "AVERAGE" }
+    draw_kpi_card(p.x + 384.0, y_kpi, card_w, avg_lbl, avg_s, ar, ag, ab)
     let delta_s = if st.has_prev {
         if st.delta_vs_prev >= 0 { "+${st.delta_vs_prev}" } else { "${st.delta_vs_prev}" }
     } else {

@@ -237,6 +237,60 @@ pub fn draw_octant_arrow(x: f64, y: f64, octant: i32, r: f32, g: f32, b: f32) ne
     }
 }
 
+/// Maps mouse angular speed (deg/s) onto a heat ramp: slow cyan -> mid yellow -> fast red.
+pub fn ghost_speed_rgb(speed_deg_s: f64) -> (f32, f32, f32) {
+    let f = std.f64.clamp(speed_deg_s / 220.0, 0.0, 1.0)
+    if f < 0.5 {
+        let t = f * 2.0
+        ((0.20 + t * 0.80).to_f32(), (0.86 + t * 0.08).to_f32(), (1.0 - t * 0.72).to_f32())
+    } else {
+        let t = (f - 0.5) * 2.0
+        (1.0, (0.94 - t * 0.64).to_f32(), (0.28 - t * 0.08).to_f32())
+    }
+}
+
+/// Draws a live Velocity vs. Time bar chart for ghost samples in `[t_min, t_now]`.
+pub fn draw_velocity_profile(pts: [GhostPoint], t_min: f64, t_now: f64, x: f64, y: f64, w: f64, h: f64) needs { AdHost } {
+    AdHost.draw_rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), 0.04, 0.05, 0.09, 0.96)
+    AdHost.draw_rect_border(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), 1.0, 0.22, 0.32, 0.44, 0.92)
+    let span = if t_now > t_min { t_now - t_min } else { 1.0 }
+    let n = pts.len()
+    let peak_spd: f64 = 1.0
+    let i: u64 = 1
+    while i < n {
+        let b = pts[i]
+        if b.t_ms >= t_min && b.t_ms <= t_now {
+            let a = pts[i - 1]
+            let dt_s = (b.t_ms - a.t_ms) / 1000.0
+            if dt_s >= 0.005 {
+                let spd = std.f64.hypot(b.cam_yaw - a.cam_yaw, b.cam_pitch - a.cam_pitch) / dt_s
+                if spd > peak_spd { peak_spd = spd }
+            }
+        }
+        i += 1
+    }
+    let scale_max = if peak_spd > 120.0 { peak_spd } else { 120.0 }
+    let j: u64 = 1
+    while j < n {
+        let b = pts[j]
+        if b.t_ms >= t_min && b.t_ms <= t_now {
+            let a = pts[j - 1]
+            let dt_s = (b.t_ms - a.t_ms) / 1000.0
+            if dt_s >= 0.005 {
+                let spd = std.f64.hypot(b.cam_yaw - a.cam_yaw, b.cam_pitch - a.cam_pitch) / dt_s
+                let frac = std.f64.clamp(spd / scale_max, 0.04, 1.0)
+                let bh = frac * (h - 20.0)
+                let bx = x + 6.0 + ((b.t_ms - t_min) / span) * (w - 16.0)
+                let (sr, sg, sb) = ghost_speed_rgb(spd)
+                AdHost.draw_rect(bx.to_f32(), (y + h - 4.0 - bh).to_f32(), 4.5, bh.to_f32(), sr, sg, sb, 0.92)
+            }
+        }
+        j += 1
+    }
+    host_draw_str((x + 8.0).to_f32(), (y + 5.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, "VELOCITY vs TIME (1.6s)   PEAK: ${format_fixed(peak_spd, 0)} d/s")
+    host_draw_str((x + w - 216.0).to_f32(), (y + 5.0).to_f32(), 1.0, 0.62, 0.74, 0.86, 1.0, "SLOW=CYAN MID=YEL FAST=RED")
+}
+
 pub fn round_summary_btn_hit(mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
     let rw: f64 = 496.0
     let rh: f64 = 304.0

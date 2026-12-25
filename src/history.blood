@@ -28,6 +28,7 @@ pub struct HistoryStats {
     pub prev_score: i32
     pub delta_vs_prev: i32
     pub delta_vs_avg: f64
+    pub std_dev: f64
     pub has_prev: bool
 }
 
@@ -189,10 +190,19 @@ pub fn history_stats_mode(rows: [SessionRecord], scenario_idx: i32, difficulty: 
             prev_score: 0,
             delta_vs_prev: 0,
             delta_vs_avg: 0.0,
+            std_dev: 0.0,
             has_prev: false,
         }
     }
     let avg = sum / count.to_f64()
+    let var_sum: f64 = 0.0
+    for j in 0..rows.len() {
+        if scenario_idx >= 0 && rows[j].scenario_idx != scenario_idx { continue }
+        if difficulty >= 0 && rows[j].difficulty != difficulty { continue }
+        let diff = rows[j].score.to_f64() - avg
+        var_sum += diff * diff
+    }
+    let sigma = if count > 1 { std.f64.sqrt(var_sum / count.to_f64()) } else { 0.0 }
     let has_prev = count >= 2
     let d_prev: i32 = 0
     let p_score: i32 = 0
@@ -208,6 +218,7 @@ pub fn history_stats_mode(rows: [SessionRecord], scenario_idx: i32, difficulty: 
         prev_score: p_score,
         delta_vs_prev: d_prev,
         delta_vs_avg: last.to_f64() - avg,
+        std_dev: sigma,
         has_prev: has_prev,
     }
 }

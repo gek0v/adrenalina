@@ -52,6 +52,7 @@ test "history_filter_scenario and stats compute best avg and deltas" {
     let expected_avg = (17075.0 + 16600.0 + 18100.0) / 3.0
     assert hist_approx_eq(st.avg_score, expected_avg, 0.01)
     assert hist_approx_eq(st.delta_vs_avg, 18100.0 - expected_avg, 0.01)
+    assert st.std_dev > 500.0 && st.std_dev < 800.0
 }
 
 test "history_stats handles empty and single-row scenarios safely" {
