@@ -455,12 +455,12 @@ pub fn rp_cell(rp: ResultsPlus, octant: i32, band: i32) -> RpCell {
 
 /// Formats accumulated shot trials as a CSV string.
 pub fn rp_trials_to_csv(rp: ResultsPlus) -> str {
-    let out = "t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak\n"
+    let out = "t_ms,rt_ms,dist_deg,over_deg,click_spd_deg_s,octant,band,hit,streak,octant_name\n"
     let i: u64 = 0
     let n = rp.trials.len()
     while i < n {
         let tr = rp.trials[i]
-        out.push("${format_fixed(tr.t_ms, 2)},${format_fixed(tr.rt_ms, 2)},${format_fixed(tr.dist_deg, 3)},${format_fixed(tr.over_deg, 3)},${format_fixed(tr.click_spd_deg_s, 2)},${tr.octant},${tr.band},${tr.hit},${tr.streak}\n")
+        out.push("${format_fixed(tr.t_ms, 2)},${format_fixed(tr.rt_ms, 2)},${format_fixed(tr.dist_deg, 3)},${format_fixed(tr.over_deg, 3)},${format_fixed(tr.click_spd_deg_s, 2)},${tr.octant},${tr.band},${tr.hit},${tr.streak},${rp_octant_name(tr.octant)}\n")
         i += 1
     }
     out

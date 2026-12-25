@@ -203,6 +203,40 @@ pub fn draw_dotted_seg(x0: f64, y0: f64, x1: f64, y1: f64, steps: i32, sz: f32, 
     }
 }
 
+/// Draws a crisp pixel-art directional arrow (14x14) for octant `0..7` (E, NE, N, NW, W, SW, S, SE).
+pub fn draw_octant_arrow(x: f64, y: f64, octant: i32, r: f32, g: f32, b: f32) needs { AdHost } {
+    let cx = x + 7.0
+    let cy = y + 7.0
+    let dx: f64 = match octant { 0 => 1.0, 1 => 1.0, 7 => 1.0, 3 => -1.0, 4 => -1.0, 5 => -1.0, _ => 0.0 }
+    let dy: f64 = match octant { 1 => -1.0, 2 => -1.0, 3 => -1.0, 5 => 1.0, 6 => 1.0, 7 => 1.0, _ => 0.0 }
+    // Shaft from tail to head
+    let s: i32 = -2
+    while s <= 2 {
+        let px = cx + dx * s.to_f64() * 2.0
+        let py = cy + dy * s.to_f64() * 2.0
+        AdHost.draw_rect((px - 1.0).to_f32(), (py - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        s += 1
+    }
+    let hx = cx + dx * 4.5
+    let hy = cy + dy * 4.5
+    AdHost.draw_rect((hx - 1.5).to_f32(), (hy - 1.5).to_f32(), 3.0, 3.0, r, g, b, 1.0)
+    // Wing pixels for sharp readable arrowhead on both cardinal and diagonal directions
+    let diag = dx != 0.0 && dy != 0.0
+    if diag {
+        AdHost.draw_rect((hx - dx * 3.0 - 1.0).to_f32(), (hy - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - dx * 5.0 - 1.0).to_f32(), (hy - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - 1.0).to_f32(), (hy - dy * 3.0 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - 1.0).to_f32(), (hy - dy * 5.0 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+    } else {
+        let px_perp = -dy
+        let py_perp = dx
+        AdHost.draw_rect((hx - dx * 2.5 + px_perp * 2.5 - 1.0).to_f32(), (hy - dy * 2.5 + py_perp * 2.5 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - dx * 2.5 - px_perp * 2.5 - 1.0).to_f32(), (hy - dy * 2.5 - py_perp * 2.5 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - dx * 4.5 + px_perp * 4.5 - 1.0).to_f32(), (hy - dy * 4.5 + py_perp * 4.5 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+        AdHost.draw_rect((hx - dx * 4.5 - px_perp * 4.5 - 1.0).to_f32(), (hy - dy * 4.5 - py_perp * 4.5 - 1.0).to_f32(), 2.5, 2.5, r, g, b, 1.0)
+    }
+}
+
 pub fn round_summary_btn_hit(mx: f64, my: f64, sw: f64, sh: f64) -> i32 {
     let rw: f64 = 496.0
     let rh: f64 = 304.0
